@@ -65,6 +65,8 @@ class Application final : private Pe32::AddressSpace
     // (src/x86_state_machine.cpp).
     friend struct MachineState::Machine;
   public:
+    // Enabled only by the neoXP desktop. Other profiles keep 9x API behavior.
+    static inline bool xp_compatibility = false;
     // Where the guest code and the record arena of critical sections lie in
     // every process (src/x86_critical.cpp).
     static constexpr unsigned CriticalCodeBase = 0xc8000000u, CriticalRecordBase = 0xc8010000u,
@@ -3252,6 +3254,7 @@ private:
     unsigned CompareStringApi(const unsigned*);
     unsigned CharacterApi(unsigned, const unsigned *);
     unsigned WideStringApi(ApiName, const unsigned *);
+    bool XpUnicodeApi(ApiName, const unsigned *, unsigned &);
     struct FindEnvironment;
     Win98Find::State find_state;
     unsigned FindApi(unsigned parameters, bool replace);

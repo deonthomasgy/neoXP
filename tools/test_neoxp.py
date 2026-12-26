@@ -57,6 +57,12 @@ int main(int argc, char **argv) {
         self.assertNotIn('CFBundleDocumentTypes', info)
         self.assertNotEqual(info['CFBundleIdentifier'], mac_app.IDENTIFIER)
 
+    def test_native_unicode(self):
+        test = self.work / 'test_xp_unicode'
+        subprocess.run(['c++', '-std=c++17', '-I', str(TOOLS.parent / 'src'),
+                        str(TOOLS / 'test_xp_unicode.cpp'), '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
     def test_first_launch_and_restart(self):
         self.assertIn('WindowsXP.iso', self.launch().stderr)
         self.assertFalse(self.disk.exists())

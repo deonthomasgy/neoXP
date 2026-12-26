@@ -60,7 +60,7 @@ def background(scale, app_name='Neo98'):
         draw.text(((w - (box[2] - box[0])) / 2 - box[0], top), text, font=face, fill=colour)
     centred(f'Install {app_name}', 28 * s, title, DARK)
     centred(f'Drag {app_name} onto the Applications folder.', 282 * s, body, DARK)
-    hint = ('Put your Windows XP CD image at ~/neoXP/WindowsXP.iso.' if app_name == 'neoXP'
+    hint = ('Import the Windows XP folder before opening neoXP.' if app_name == 'neoXP'
             else 'Then open Neo98 and choose your Windows 98 SE CD image.')
     centred(hint, 306 * s, body, GREY)
     return image

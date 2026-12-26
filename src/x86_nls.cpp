@@ -741,3 +741,5 @@ unsigned Application::CharacterApi(unsigned operation, const unsigned *a)
 #include "x86_compare_string.inc"
 
 #include "x86_computer_name.inc"
+
+#include "x86_xp_unicode.inc"

@@ -4442,7 +4442,12 @@ bool Application::Dispatch()
         ServeHostRequests();
     const unsigned left_before = ExceptionState().abandoned_callbacks;
     unsigned value;
-    if (item.argc & 0x20000000u)
+    if (xp_compatibility && ((item.argc & 0x20000000u) || item.id == API_ID("lstrcpynW")) &&
+        XpUnicodeApi(item.name, args, value))
+    {
+        // The XP adapter completed this call using the native USER or NLS handlers.
+    }
+    else if (item.argc & 0x20000000u)
     {
         last_error = 120;
         value = Win98::UnsupportedResult((item.argc >> 16) & 255);

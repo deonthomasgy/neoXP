@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Build neoXP.app or neoXP.dmg. Set NEOXP_QEMU and NEOXP_FIRMWARE
-to override the installed Cocoa QEMU binary and its pc-bios directory.
+"""Build the native neoXP.app or neoXP.dmg. The separate setup-vm command
+uses NEOXP_QEMU and NEOXP_FIRMWARE to override the Cocoa QEMU binary and firmware.
 Explicit NeoMe.app and Neo98.app targets keep their Windows 9x profiles.
 
     python3 neo98.py app # the bundle
@@ -11,8 +11,7 @@ The bundle carries everything the host reads at run time, so it starts on a
 Mac without this checkout, without Homebrew and without Python:
 
     Contents/MacOS/neoXP build/native-app/neo98-host, symbols stripped
-    Contents/MacOS/qemu-system-i386 the PC emulator for XP
-    Contents/Resources/pc-bios firmware for the PC, with no Windows data
+    The setup VM alone carries MacOS/qemu-system-i386 and Resources/pc-bios.
     Contents/Resources/neoXP.icns generated from docs/images/neoxp.png
 
 The Windows 9x targets also use:
@@ -364,7 +363,7 @@ def release_version():
 
 
 def xp_info_plist(version, revision):
-    # XP boots its own kernel. Do not register the Windows 9x Finder services.
+    # Keep the XP profile separate from the 9x Finder file associations.
     return {
         'CFBundleName': 'neoXP', 'CFBundleDisplayName': 'neoXP', 'CFBundleExecutable': 'neoXP',
         'CFBundleIdentifier': 'com.github.deonthomasgy.neoXP', 'CFBundleIconFile': 'neoXP',
@@ -527,7 +526,7 @@ def bundle_9x_resources(binary, macos, resources, neome, identity, signing_optio
         (shutil.copytree if name == 'service.neo98' else shutil.copy2)(ROOT / 'build/host-media' / name, resources / name)
 
 
-def build_app(build=True, target=APP):
+def build_app(build=True, target=APP, *, setup_vm=False):
     from native_app import build_host
     from build_dosbox_pure import core_dylib
     binary = build_host() if build else BUILD / 'native-app/neo98-host'
@@ -542,21 +541,21 @@ def build_app(build=True, target=APP):
         directory.mkdir(parents=True)
     neome = target.name == 'NeoMe.app'
     xp = target.name == 'neoXP.app'
-    program = macos / (target.stem if xp or neome else 'Neo98')
-    helpers = [xp_emulator(macos, resources)] if xp else []
+    program = macos / ('neoXP-setup' if setup_vm else target.stem if xp or neome else 'Neo98')
+    helpers = [xp_emulator(macos, resources)] if xp and setup_vm else []
     helper_programs = [dest for _, dest in helpers]
     shutil.copyfile(binary, program)
     program.chmod(0o755)
     # The DOS machine is opened with dlopen, so otool does not name it.
-    bundled, renames = collect_libraries(binary, frameworks, extra=[] if xp else [(core_dylib(), 'libdosbox-pure.dylib')],
+    bundled, renames = collect_libraries(binary, frameworks, extra=[] if setup_vm else [(core_dylib(), 'libdosbox-pure.dylib')],
                                         helpers=helpers)
     renames = {(program if consumer == Path(binary) else consumer): changes for consumer, changes in renames.items()}
     fix_install_names(program, frameworks, renames, helper_programs)
     subprocess.run(['strip', '-S', '-x', str(program)], check=True, capture_output=True)
     identity = signing_identity()
     signing_options = [] if identity == '-' else ['--options', 'runtime', '--timestamp']
-    if not xp:
-        bundle_9x_resources(binary, macos, resources, neome, identity, signing_options)
+    if not setup_vm:
+        bundle_9x_resources(binary, macos, resources, neome or xp, identity, signing_options)
     shutil.copyfile(ROOT / 'COPYING', resources / 'COPYING')
     shutil.copyfile(ROOT / 'THIRD_PARTY.md', resources / 'THIRD_PARTY.md')
     shutil.copytree(ROOT / 'LICENSES', resources / 'LICENSES')
@@ -567,6 +566,10 @@ def build_app(build=True, target=APP):
     commit = revision()
     with (contents / 'Info.plist').open('wb') as output:
         info = (xp_info_plist if xp else info_plist)(release_version(), commit)
+        if setup_vm:
+            info.update(CFBundleName='neoXP Setup', CFBundleDisplayName='neoXP Setup',
+                        CFBundleExecutable=program.name,
+                        CFBundleIdentifier='com.github.deonthomasgy.neoXP.setup')
         if neome:
             info.update(CFBundleName='NeoMe', CFBundleDisplayName='NeoMe', CFBundleExecutable='NeoMe',
                         CFBundleIdentifier='at.andreas-horvath.neome')
@@ -589,7 +592,7 @@ def build_app(build=True, target=APP):
             else:
                 subprocess.run(['codesign', '--force', '--sign', identity, *signing_options, str(path)],
                                check=True, capture_output=True)
-    seal(staging, xp=xp)
+    seal(staging, xp=setup_vm)
     shutil.rmtree(target, ignore_errors=True)
     staging.rename(target)
     leftover = [name for executable in (program, *helper_programs)
@@ -627,12 +630,14 @@ def build_dmg(build=True, app=None, target=DMG):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('command', choices=('app', 'dmg', 'icon'))
+    parser.add_argument('command', choices=('app', 'dmg', 'icon', 'setup-vm'))
     parser.add_argument('--no-build', action='store_true', help='use the existing build/native-app/neo98-host')
     parser.add_argument('--output', type=Path, help='bundle path (default build/neoXP.app)')
     args = parser.parse_args(argv)
     if args.command == 'icon':
         print(build_icon(BUILD / 'neoXP.icns', source=ROOT / 'docs/images/neoxp.png'))
+    elif args.command == 'setup-vm':
+        build_app(not args.no_build, BUILD / 'setup-vm/neoXP.app', setup_vm=True)
     elif args.command == 'app':
         build_app(not args.no_build, args.output or XP_APP)
     else:

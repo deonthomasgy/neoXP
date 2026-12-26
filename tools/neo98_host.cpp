@@ -926,6 +926,7 @@ static const char *printer_output = "build/print-output";
 // (tools/host_settings.h, docs/BUILDING.md). The result is the command line
 // the rest of main reads; options given by hand come last and win.
 static bool app_mode = false;
+static bool native_xp = false;
 static HostSettings::Settings settings;
 // --- The game machine (tools/host_game_machine.h) ---
 // Not empty: this host runs the game machine of that folder. Its settings
@@ -1301,10 +1302,11 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
     // above it). The normal machine has no layer:
     // tree and drive are one folder, and HostVolume::Mount drops the tree.
     const bool game = !game_machine_folder.empty();
-    const std::string tree = HostSettings::DriveC(game ? settings.game_source : machine);
-    const std::string drive_c = game ? HostGameMachine::Layer(game_machine_folder) : tree;
+    const std::string drive_c = game ? HostGameMachine::Layer(game_machine_folder) : HostSettings::DriveC(machine);
+    const std::string tree = game ? HostSettings::DriveC(settings.game_source) :
+                             native_xp ? machine + "/Runtime" : drive_c;
     std::vector<std::string> line{argv[0], "-", "C:\\WINDOWS\\FONTS\\VGAFIX.FON",
-                                  "--exe", "C:\\WINDOWS\\EXPLORER.EXE", "--quiet",
+                                  "--exe", native_xp && !game ? "C:\\WINDOWS\\neoXPShell.exe" : "C:\\WINDOWS\\EXPLORER.EXE", "--quiet",
                                   "--system-tree", tree, "--drive-c", drive_c,
                                   "--scale", std::to_string(settings.scale),
                                   "--crash-report-dir", HostSettings::LogDirectory() + "/crash-reports",
@@ -1697,7 +1699,7 @@ static int GameMachineStateCommand(int argc, char **argv)
 int main(int real_argc, char **real_argv)
 {
     const auto executable = std::filesystem::path(HostSettings::Executable()).filename();
-    if (executable == "neoXP") {
+    if (executable == "neoXP-setup") {
         if (real_argc > 1 && (!strcmp(real_argv[1], "--help") || !strcmp(real_argv[1], "-h"))) {
             puts("neoXP starts Windows XP from ~/neoXP/WindowsXP.raw. For Setup, supply ~/neoXP/WindowsXP.iso.");
             return 0;
@@ -1707,12 +1709,14 @@ int main(int real_argc, char **real_argv)
         HostGameMenu::Alert("neoXP", error);
         return 1;
     }
+    native_xp = executable == "neoXP";
+    X86::Application::xp_compatibility = native_xp;
     const bool neo_me = executable == "NeoMe";
-    if (neo_me) {
-        // Keep the two app profiles independent even when both run.
+    if (neo_me || native_xp) {
         const auto home = HostSettings::Home();
-        setenv("NEO98_SETTINGS_DIR", (home + "/Library/Application Support/NeoMe").c_str(), 0);
-        setenv("NEO98_LOG_DIR", (home + "/Library/Logs/NeoMe").c_str(), 0);
+        const std::string profile = native_xp ? "neoXP" : "NeoMe";
+        setenv("NEO98_SETTINGS_DIR", (home + "/Library/Application Support/" + profile).c_str(), 0);
+        setenv("NEO98_LOG_DIR", (home + "/Library/Logs/" + profile).c_str(), 0);
     }
     int argc = real_argc;
     char **argv = real_argv;
@@ -1724,20 +1728,26 @@ int main(int real_argc, char **real_argv)
         setenv("NEO98_DOSBOX_CORE", core.c_str(), 1);
     if (HostSettings::AppMode(real_argc, real_argv)) {
         if (real_argc > 1 && (!strcmp(real_argv[1], "--help") || !strcmp(real_argv[1], "-h"))) {
-            printf("Neo98: without arguments, starts the machine from %s.\n"
+            printf("%s: without arguments, starts the machine from %s.\n"
                    "Options: --machine FOLDER --exe GUESTPATH --command LINE --scale N --desktop WxH --fullscreen --offline --net-listen ADDRESS\n"
                    "          --drive X=FOLDER --cdrom PATH --registry FILE --clock FILE --host-clock\n"
                    "Game machines: --game-machine NAME|FOLDER, --game-machine-create PROGRAM [--game-machine-name NAME]\n"
                    "          [--game-machine-arguments TEXT], --game-machine-list, --game-machine-delete NAME,\n"
                    "          --game-machine-open FILE (open as game machine, as in Finder)\n"
                    "Development: neo98-host EXE FONT [options]\n",
-                   HostSettings::File().c_str());
+                   executable.string().c_str(), HostSettings::File().c_str());
             return 0;
         }
         app_mode = true;
         host_first_option = 1;
         if (const int code = HostUpdate::Command(real_argc, real_argv, HostMachineState::Engines()); code >= 0) return code;
         HostSettings::Load(settings);
+        if (native_xp) {
+            if (settings.machine.empty()) settings.machine = HostSettings::Home() + "/neoXP";
+            if (settings.desktop.empty()) settings.desktop = "1024x768";
+            settings.online = false;
+            settings.microphone = false;
+        }
         if (neo_me && settings.machine.empty()) settings.machine = HostSettings::Home() + "/NeoMe";
         if (const int code = GameMachineCommand(real_argc, real_argv); code >= 0) return code;
         if (const int code = GameMachineStateCommand(real_argc, real_argv); code >= 0) return code;
@@ -1821,6 +1831,12 @@ int main(int real_argc, char **real_argv)
         // restart (HostGameMachine::LauncherProgram).
         if (!game_machine_folder.empty() && HostGameMachine::LauncherCurrent(game_machine_folder, restart_program))
             restart_program = HostGameMachine::LauncherProgram(game_machine_folder);
+        if (native_xp && (!HostSettings::Exists(machine + "/Runtime/WINDOWS/neoXPShell.exe") ||
+                          !HostSettings::Exists(machine + "/C.registry") ||
+                          !HostSettings::Exists(machine + "/C/.neoxp.json") || !HostSettings::Ready(machine))) {
+            HostGameMenu::Alert("neoXP", "Import your XP installation with tools/import_xp.py first. Expected " + machine + "/C.");
+            return 11;
+        }
         if (game_machine_folder.empty() && !HostSettings::Ready(machine)) {
             // No machine yet: the assistant sets one up or takes an existing
             // folder, then the app starts over with it (docs/BUILDING.md). A
@@ -2284,7 +2300,7 @@ int main(int real_argc, char **real_argv)
         }
     };
     // The window of a game machine carries the name of its game.
-    static const std::string window_name = game_machine_folder.empty() ? std::string(neo_me ? "NeoMe - Windows Me on ARM64" : "Neo98 - Windows 98 on ARM64")
+    static const std::string window_name = game_machine_folder.empty() ? std::string(native_xp ? "neoXP - Native compatibility desktop" : neo_me ? "NeoMe - Windows Me on ARM64" : "Neo98 - Windows 98 on ARM64")
                                                                        : HostGameMachine::Leaf(game_machine_folder);
     SDL_Window *window = SDL_CreateWindow(window_name.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                           800 * scale, 600 * scale,
