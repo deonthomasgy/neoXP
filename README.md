@@ -36,7 +36,7 @@ The importer mounts the disk read-only, checks the Windows files, copies the ins
 | Path on the Mac | Contents |
 | --- | --- |
 | `~/neoXP/C` | Writable XP files and desktop shortcuts. The original Win16 `WINDOWS/system` folder is preserved as `WINDOWS/system.xp` to avoid a driver conflict. `WINDOWS/system32` keeps its original path. |
-| `~/neoXP/Runtime` | A local copy of Me system libraries, fonts, base registry files and Explorer. The host reads this folder as a separate layer. |
+| `~/neoXP/Runtime` | A local copy of Me system libraries, fonts, base registry files, Explorer and START.EXE. The host reads this folder as a separate layer. |
 | `~/neoXP/C.registry` | Independent compatibility registry journal, including Me class registrations. |
 | `~/neoXP/WindowsXP.raw` | Original installation for recovery. Later changes to the desktop stay in the folder. |
 

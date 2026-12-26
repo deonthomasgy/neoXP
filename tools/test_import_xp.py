@@ -28,7 +28,7 @@ class ImportTests(unittest.TestCase):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(b'regf' if name.endswith('/software') else b'MZ XP')
         for name in ('SYSTEM/WINSPOOL.DRV', 'FONTS/VGAFIX.FON', 'SYSTEM.DAT',
-                     'USER.DAT', 'EXPLORER.EXE', 'CLASSES.DAT'):
+                     'USER.DAT', 'EXPLORER.EXE', 'CLASSES.DAT', 'COMMAND/START.EXE'):
             p = self.me / 'WINDOWS' / name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(b'MZ Me')
@@ -56,9 +56,10 @@ class ImportTests(unittest.TestCase):
         self.assertEqual((drive / 'WINDOWS/system.xp/winspool.drv').read_bytes(), b'MZ XP')
         self.assertEqual((runtime / 'SYSTEM/WINSPOOL.DRV').read_bytes(), b'MZ Me')
         self.assertEqual((runtime / 'neoXPShell.exe').read_bytes(), b'MZ Me')
+        self.assertEqual((runtime / 'COMMAND/START.EXE').read_bytes(), b'MZ Me')
         self.assertFalse((drive / 'WINDOWS/system').exists())
         self.assertIn(b'PINBALL.EXE', (drive / 'WINDOWS/Desktop/Pinball.lnk').read_bytes())
-        self.assertEqual(json.loads((drive / '.neoxp.json').read_text())['shell'], 'NeoMe Explorer')
+        self.assertEqual(json.loads((drive / '.neo98-setup.json').read_text())['shell'], 'NeoMe Explorer')
         journal = (self.root / 'C.registry').read_bytes()
         self.assertTrue(journal.startswith(xp.win98_folder.JOURNAL_SIGNATURE))
         self.assertIn(b'Bliss.bmp', journal)

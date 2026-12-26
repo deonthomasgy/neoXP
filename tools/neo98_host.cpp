@@ -1833,7 +1833,7 @@ int main(int real_argc, char **real_argv)
             restart_program = HostGameMachine::LauncherProgram(game_machine_folder);
         if (native_xp && (!HostSettings::Exists(machine + "/Runtime/WINDOWS/neoXPShell.exe") ||
                           !HostSettings::Exists(machine + "/C.registry") ||
-                          !HostSettings::Exists(machine + "/C/.neoxp.json") || !HostSettings::Ready(machine))) {
+                          !HostSettings::Exists(machine + "/C/WINDOWS/system32/ntdll.dll") || !HostSettings::Ready(machine))) {
             HostGameMenu::Alert("neoXP", "Import your XP installation with tools/import_xp.py first. Expected " + machine + "/C.");
             return 11;
         }

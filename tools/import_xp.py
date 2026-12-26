@@ -95,8 +95,8 @@ def import_xp(disk, root, support):
     for name in targets:
         if os.path.lexists(root / name):
             raise FileExistsError(f'Refusing to replace {root / name}')
-    components = ('SYSTEM', 'FONTS', 'SYSTEM.DAT', 'USER.DAT', 'EXPLORER.EXE', 'CLASSES.DAT')
-    for name in components:
+    components = ('SYSTEM', 'FONTS', 'SYSTEM.DAT', 'USER.DAT', 'EXPLORER.EXE', 'COMMAND/START.EXE')
+    for name in (*components, 'CLASSES.DAT'):
         if not (support / 'WINDOWS' / name).exists():
             raise FileNotFoundError(f'NeoMe compatibility component missing: {name}')
     with tempfile.TemporaryDirectory(dir=root, prefix='.xp-import-') as temp:
@@ -115,9 +115,10 @@ def import_xp(disk, root, support):
         runtime = stage / 'Runtime'
         windows = runtime / 'WINDOWS'
         windows.mkdir(parents=True)
-        for name in components[:-1]:
+        for name in components:
             src = support / 'WINDOWS' / name
             dst = windows / ('neoXPShell.exe' if name == 'EXPLORER.EXE' else name)
+            dst.parent.mkdir(exist_ok=True)
             if src.is_dir():
                 shutil.copytree(src, dst, symlinks=True)
             else:
@@ -137,8 +138,7 @@ def import_xp(disk, root, support):
         compatibility_registry(support, drive)
         metadata = {'name': 'Windows XP compatibility desktop', 'os_version': '5.1',
                     'shell': 'NeoMe Explorer', 'format': 1}
-        for marker in ('.neoxp.json', '.neo98-setup.json'):
-            (drive / marker).write_text(json.dumps(metadata, indent=2) + '\n')
+        (drive / '.neo98-setup.json').write_text(json.dumps(metadata, indent=2) + '\n')
         # Publish the drive last so the app never starts against a partial tree.
         journal = root / 'C.registry'
         os.link(stage / 'C.registry', journal)
