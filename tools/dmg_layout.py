@@ -36,7 +36,7 @@ def font(size, bold=False):
     return ImageFont.load_default(size)
 
 
-def background(scale):
+def background(scale, app_name='Neo98'):
     from PIL import Image, ImageDraw
     w, h = WIDTH * scale, HEIGHT * scale
     image = Image.new('RGB', (w, h))
@@ -58,18 +58,20 @@ def background(scale):
     def centred(text, top, face, colour):
         box = draw.textbbox((0, 0), text, font=face)
         draw.text(((w - (box[2] - box[0])) / 2 - box[0], top), text, font=face, fill=colour)
-    centred('Install Neo98', 28 * s, title, DARK)
-    centred('Drag Neo98 onto the Applications folder.', 282 * s, body, DARK)
-    centred('Then open Neo98 and choose your Windows 98 SE CD image.', 306 * s, body, GREY)
+    centred(f'Install {app_name}', 28 * s, title, DARK)
+    centred(f'Drag {app_name} onto the Applications folder.', 282 * s, body, DARK)
+    hint = ('Put your Windows XP CD image at ~/neoXP/WindowsXP.iso.' if app_name == 'neoXP'
+            else 'Then open Neo98 and choose your Windows 98 SE CD image.')
+    centred(hint, 306 * s, body, GREY)
     return image
 
 
-def write_backgrounds(folder):
+def write_backgrounds(folder, app_name='Neo98'):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     one, two = folder / 'background.png', folder / 'background@2x.png'
-    background(1).save(one)
-    background(2).save(two)
+    background(1, app_name).save(one)
+    background(2, app_name).save(two)
     return one
 
 
@@ -77,7 +79,7 @@ def build(app, target):
     import dmgbuild
     app, target = Path(app).resolve(), Path(target).resolve()
     work = target.with_name(target.name + '.layout')
-    image = write_backgrounds(work)
+    image = write_backgrounds(work, app.stem)
     settings = {
         'format': 'UDZO',
         'filesystem': 'HFS+',
@@ -100,7 +102,7 @@ def build(app, target):
     }
     target.unlink(missing_ok=True)
     import os
-    dmgbuild.build_dmg(str(target), 'Neo98', settings=settings,
+    dmgbuild.build_dmg(str(target), app.stem, settings=settings,
                        lookForHiDPI=os.environ.get('NEO98_DMG_HIDPI', '1') == '1')
     return target
 

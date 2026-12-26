@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Build build/Neo98.app and build/Neo98.dmg (docs/BUILDING.md).
+"""Build neoXP.app or neoXP.dmg. Set NEOXP_QEMU and NEOXP_FIRMWARE
+to override the installed Cocoa QEMU binary and its pc-bios directory.
+Explicit NeoMe.app and Neo98.app targets keep their Windows 9x profiles.
 
     python3 neo98.py app # the bundle
     python3 neo98.py dmg # the bundle in a disk image with a link to /Applications
@@ -8,7 +10,12 @@
 The bundle carries everything the host reads at run time, so it starts on a
 Mac without this checkout, without Homebrew and without Python:
 
-    Contents/MacOS/Neo98 build/native-app/neo98-host, symbols stripped
+    Contents/MacOS/neoXP build/native-app/neo98-host, symbols stripped
+    Contents/MacOS/qemu-system-i386 the PC emulator for XP
+    Contents/Resources/pc-bios firmware for the PC, with no Windows data
+    Contents/Resources/neoXP.icns generated from docs/images/neoxp.png
+
+The Windows 9x targets also use:
     Contents/Resources/Neo98.layout the fields of a saved state of this very program (tools/state_layout.py)
     Contents/MacOS/neo98-dock-helper the Dock icon of a guest program (tools/host_dock.h)
     Contents/Frameworks/ every library `otool -L` names outside the
@@ -50,8 +57,10 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tools'))
 
 BUILD = ROOT / 'build'
+# Keep the original release APIs available to the legacy package workflow.
 APP = BUILD / 'Neo98.app'
 DMG = BUILD / 'Neo98.dmg'
+XP_APP = BUILD / 'neoXP.app'
 IDENTIFIER = 'at.andreas-horvath.neo98'
 # The Python files of the assistant, relative to tools/. setup_win98.py with
 # --user and win98_import.py import nothing else.
@@ -165,14 +174,15 @@ def draw_icon(path, size=2048):
     c.png(path)
 
 
-def build_icon(target, work=None):
+def build_icon(target, work=None, source=None):
     # Two builds at once (two tests) each need their own work folder.
     work = Path(work) if work else BUILD / 'app-icon'
     shutil.rmtree(work, ignore_errors=True)
-    iconset = work / 'Neo98.iconset'
+    iconset = work / (target.stem + '.iconset')
     iconset.mkdir(parents=True)
-    master = work / 'icon-2048.png'
-    draw_icon(master)
+    master = source or work / 'icon-2048.png'
+    if source is None:
+        draw_icon(master)
     for points in (16, 32, 128, 256, 512):
         for factor in (1, 2):
             pixels = points * factor
@@ -235,12 +245,12 @@ def sdl3_library(sdl2):
     raise RuntimeError('sdl2-compat needs libSDL3.dylib and it was not found; brew install sdl3')
 
 
-def collect_libraries(executable, frameworks, extra=()):
+def collect_libraries(executable, frameworks, extra=(), helpers=()):
     """Copy every non-system library the program and its libraries name into
     `frameworks`. Returns {original install name or path: bundled file name}."""
     bundled = {}       # resolved source -> name in Frameworks
     renames = {}       # consumer (bundled path) -> [(old name, new name)]
-    queue = [(Path(executable), Path(executable))]
+    queue = [(Path(executable), Path(executable)), *helpers]
     seen = set()
 
     def add(source, name=None):
@@ -272,7 +282,7 @@ def collect_libraries(executable, frameworks, extra=()):
     return bundled, renames
 
 
-def fix_install_names(program, frameworks, renames):
+def fix_install_names(program, frameworks, renames, helpers=()):
     for library in sorted(frameworks.iterdir()):
         subprocess.run(['install_name_tool', '-id', f'@rpath/{library.name}', str(library)],
                        check=True, capture_output=True)
@@ -284,10 +294,11 @@ def fix_install_names(program, frameworks, renames):
         for old, new in changes:
             subprocess.run(['install_name_tool', '-change', old, f'@rpath/{new}', str(consumer)],
                            check=True, capture_output=True)
-    for path in rpaths(program):
-        subprocess.run(['install_name_tool', '-delete_rpath', path, str(program)], check=True, capture_output=True)
-    subprocess.run(['install_name_tool', '-add_rpath', '@executable_path/../Frameworks', str(program)],
-                   check=True, capture_output=True)
+    for binary in (program, *helpers):
+        for path in rpaths(binary):
+            subprocess.run(['install_name_tool', '-delete_rpath', path, str(binary)], check=True, capture_output=True)
+        subprocess.run(['install_name_tool', '-add_rpath', '@executable_path/../Frameworks', str(binary)],
+                       check=True, capture_output=True)
 
 
 # --- Info.plist ------------------------------------------------------------
@@ -352,6 +363,19 @@ def release_version():
     return tag[1:]
 
 
+def xp_info_plist(version, revision):
+    # XP boots its own kernel. Do not register the Windows 9x Finder services.
+    return {
+        'CFBundleName': 'neoXP', 'CFBundleDisplayName': 'neoXP', 'CFBundleExecutable': 'neoXP',
+        'CFBundleIdentifier': 'com.github.deonthomasgy.neoXP', 'CFBundleIconFile': 'neoXP',
+        'CFBundlePackageType': 'APPL', 'CFBundleInfoDictionaryVersion': '6.0',
+        'CFBundleShortVersionString': version, 'CFBundleVersion': revision,
+        'CFBundleDevelopmentRegion': 'en', 'LSMinimumSystemVersion': '13.0',
+        'LSApplicationCategoryType': 'public.app-category.utilities', 'NSHighResolutionCapable': True,
+        'NSPrincipalClass': 'NSApplication', 'NSHumanReadableCopyright': 'neoXP, GPL-2.0-or-later. Windows XP is not included.',
+    }
+
+
 def info_plist(version, revision):
     return {
         'CFBundleName': 'Neo98', 'CFBundleDisplayName': 'Neo98', 'CFBundleIdentifier': IDENTIFIER,
@@ -408,9 +432,13 @@ def signing_identity():
     return os.environ.get('NEO98_SIGN_IDENTITY') or '-'
 
 
-def sign_qemu(path, identity='-'):
+def sign_qemu(path, identity='-', *, local_xp=False):
     """TCG needs its own JIT entitlement, including in ad-hoc builds."""
-    options = ['--options', 'runtime', '--entitlements', str(ROOT / 'tools/qemu.entitlements')]
+    options = ['--entitlements', str(ROOT / 'tools/qemu.entitlements')]
+    # Local XP builds load ad-hoc libraries without a Team ID. Use the
+    # same signing mode as the host. Keep hardened runtime for releases.
+    if identity != '-' or not local_xp:
+        options.extend(['--options', 'runtime'])
     if identity != '-':
         options.append('--timestamp')
     subprocess.run(['codesign', '--force', '--sign', identity, *options, str(path)],
@@ -422,7 +450,7 @@ def sign_qemu(path, identity='-'):
         raise RuntimeError(f'{path}: missing allow-jit entitlement')
 
 
-def seal(app):
+def seal(app, *, xp=False):
     """Sign the bundle around programs and libraries that are signed already.
 
     The program carries the entitlement of Hypervisor.framework: ARM64
@@ -432,35 +460,35 @@ def seal(app):
     whatever the user allowed."""
     identity = signing_identity()
     signing_options = [] if identity == '-' else ['--options', 'runtime', '--timestamp']
-    for command in (['--force', '--sign', identity, *signing_options, '--entitlements',
-                     str(ROOT / 'tools/arm64_hypervisor.entitlements')], ['--verify', '--deep', '--strict']):
+    if not xp:
+        signing_options += ['--entitlements', str(ROOT / 'tools/arm64_hypervisor.entitlements')]
+    for command in (['--force', '--sign', identity, *signing_options], ['--verify', '--deep', '--strict']):
         result = subprocess.run(['codesign', *command, str(app)], capture_output=True, text=True)
         if result.returncode:
             raise RuntimeError(f'codesign {command[0]}: {result.stderr.strip()}')
 
 
-def build_app(build=True, target=APP):
-    from native_app import build_host, with_host_media
-    from build_dosbox_pure import core_dylib
-    binary = build_host() if build else BUILD / 'native-app/neo98-host'
-    if not binary.is_file():
-        raise RuntimeError(f'{binary} is missing; run python3 neo98.py build first')
-    target = Path(target)
-    staging = target.with_name(target.name + '.neu')
-    shutil.rmtree(staging, ignore_errors=True)
-    contents = staging / 'Contents'
-    macos, frameworks, resources = contents / 'MacOS', contents / 'Frameworks', contents / 'Resources'
-    for directory in (macos, frameworks, resources / 'setup/tools'):
-        directory.mkdir(parents=True)
-    neome = target.name == 'NeoMe.app'
-    program = macos / ('NeoMe' if neome else 'Neo98')
-    shutil.copyfile(binary, program)
-    program.chmod(0o755)
-    # The DOS machine is opened with dlopen, so otool does not name it.
-    bundled, renames = collect_libraries(binary, frameworks, extra=[(core_dylib(), 'libdosbox-pure.dylib')])
-    renames = {(program if consumer == Path(binary) else consumer): changes for consumer, changes in renames.items()}
-    fix_install_names(program, frameworks, renames)
-    subprocess.run(['strip', '-S', '-x', str(program)], check=True, capture_output=True)
+def xp_emulator(macos, resources):
+    """Bundle a Cocoa build and just the firmware for an offline i440FX PC."""
+    source = os.environ.get('NEOXP_QEMU') or shutil.which('qemu-system-i386') or shutil.which('qemu-system-x86_64')
+    if not source:
+        raise RuntimeError('Install QEMU with Homebrew or set NEOXP_QEMU to a Cocoa build.')
+    source = Path(source).resolve()
+    if 'cocoa' not in tool(str(source), '-display', 'help').split():
+        raise RuntimeError(f'{source} needs the Cocoa display backend for neoXP.')
+    firmware = Path(os.environ.get('NEOXP_FIRMWARE', source.parents[1] / 'share/qemu'))
+    destination = resources / 'pc-bios'
+    destination.mkdir()
+    for name in ('bios-256k.bin', 'vgabios-cirrus.bin', 'kvmvapic.bin', 'linuxboot_dma.bin'):
+        shutil.copyfile(firmware / name, destination / name)
+    binary = macos / 'qemu-system-i386'
+    shutil.copyfile(source, binary)
+    binary.chmod(0o755)
+    return source, binary
+
+
+def bundle_9x_resources(binary, macos, resources, neome, identity, signing_options):
+    from native_app import with_host_media
     # The table of the fields of a saved state (tools/state_layout.py). It was made from the debug information of
     # this very link and names the program by its UUID, which strip and the
     # new install names leave alone; without it the app keeps no states of
@@ -477,9 +505,8 @@ def build_app(build=True, target=APP):
     shutil.copyfile(Path(binary).with_name('neo98-dock-helper'), helper)
     helper.chmod(0o755)
     subprocess.run(['strip', '-S', '-x', str(helper)], check=True, capture_output=True)
-    identity = signing_identity()
-    signing_options = [] if identity == '-' else ['--options', 'runtime', '--timestamp']
     subprocess.run(['codesign', '--force', '--sign', identity, *signing_options, str(helper)], check=True, capture_output=True)
+    (resources / 'setup/tools').mkdir(parents=True)
     for name in SETUP_FILES:
         shutil.copyfile(ROOT / 'tools' / name, resources / 'setup/tools' / name)
     for name in SETUP_DIRECTORIES:
@@ -492,20 +519,54 @@ def build_app(build=True, target=APP):
             shutil.copytree(toolkit, resources / 'toolkit', symlinks=True)
         else:
             print('warning: no setup toolkit (tools/setup_toolkit.py); ISO setup needs Homebrew tools', file=sys.stderr)
-    shutil.copyfile(ROOT / 'COPYING', resources / 'COPYING')
-    shutil.copyfile(ROOT / 'THIRD_PARTY.md', resources / 'THIRD_PARTY.md')
-    shutil.copytree(ROOT / 'LICENSES', resources / 'LICENSES')
     shutil.copyfile(ROOT / 'docs/FREEDOS-BOOT.md', resources / 'FREEDOS-BOOT.md')
-    build_icon(resources / 'Neo98.icns', target.with_name(target.name + '.icon'))
-    write_release(resources, 'macos-arm64')
-    commit = revision()
     for name in ('NEO98HW.EXE', 'NEO98CAP.DRV', 'NEO98FF.DLL', 'CAMERA.EXE', 'CAMERA.LNK'):
         shutil.copy2(ROOT / 'build/host-devices' / name, resources / name)
     for name in (('MEDIACTR.EXE', 'MEDIACTR.LNK', 'service.neo98')
                  if with_host_media() else ()):
         (shutil.copytree if name == 'service.neo98' else shutil.copy2)(ROOT / 'build/host-media' / name, resources / name)
+
+
+def build_app(build=True, target=APP):
+    from native_app import build_host
+    from build_dosbox_pure import core_dylib
+    binary = build_host() if build else BUILD / 'native-app/neo98-host'
+    if not binary.is_file():
+        raise RuntimeError(f'{binary} is missing; run python3 neo98.py build first')
+    target = Path(target)
+    staging = target.with_name(target.name + '.neu')
+    shutil.rmtree(staging, ignore_errors=True)
+    contents = staging / 'Contents'
+    macos, frameworks, resources = contents / 'MacOS', contents / 'Frameworks', contents / 'Resources'
+    for directory in (macos, frameworks, resources):
+        directory.mkdir(parents=True)
+    neome = target.name == 'NeoMe.app'
+    xp = target.name == 'neoXP.app'
+    program = macos / (target.stem if xp or neome else 'Neo98')
+    helpers = [xp_emulator(macos, resources)] if xp else []
+    helper_programs = [dest for _, dest in helpers]
+    shutil.copyfile(binary, program)
+    program.chmod(0o755)
+    # The DOS machine is opened with dlopen, so otool does not name it.
+    bundled, renames = collect_libraries(binary, frameworks, extra=[] if xp else [(core_dylib(), 'libdosbox-pure.dylib')],
+                                        helpers=helpers)
+    renames = {(program if consumer == Path(binary) else consumer): changes for consumer, changes in renames.items()}
+    fix_install_names(program, frameworks, renames, helper_programs)
+    subprocess.run(['strip', '-S', '-x', str(program)], check=True, capture_output=True)
+    identity = signing_identity()
+    signing_options = [] if identity == '-' else ['--options', 'runtime', '--timestamp']
+    if not xp:
+        bundle_9x_resources(binary, macos, resources, neome, identity, signing_options)
+    shutil.copyfile(ROOT / 'COPYING', resources / 'COPYING')
+    shutil.copyfile(ROOT / 'THIRD_PARTY.md', resources / 'THIRD_PARTY.md')
+    shutil.copytree(ROOT / 'LICENSES', resources / 'LICENSES')
+    build_icon(resources / ('neoXP.icns' if xp else 'Neo98.icns'), target.with_name(target.name + '.icon'),
+               ROOT / 'docs/images/neoxp.png' if xp else None)
+    if not xp:
+        write_release(resources, 'macos-arm64')
+    commit = revision()
     with (contents / 'Info.plist').open('wb') as output:
-        info = info_plist(release_version(), commit)
+        info = (xp_info_plist if xp else info_plist)(release_version(), commit)
         if neome:
             info.update(CFBundleName='NeoMe', CFBundleDisplayName='NeoMe', CFBundleExecutable='NeoMe',
                         CFBundleIdentifier='at.andreas-horvath.neome')
@@ -517,6 +578,8 @@ def build_app(build=True, target=APP):
     (contents / 'PkgInfo').write_bytes(b'APPL????')
     for library in sorted(frameworks.iterdir()):
         subprocess.run(['codesign', '--force', '--sign', identity, *signing_options, str(library)], check=True, capture_output=True)
+    for executable in helper_programs:
+        sign_qemu(executable, identity, local_xp=True)
     # Every Mach-O file of the toolkit needs the app's signature for notarization.
     for path in sorted((resources / 'toolkit').rglob('*')) if (resources / 'toolkit').is_dir() else ():
         if path.is_file() and not path.is_symlink() and path.read_bytes()[:4] in (
@@ -526,10 +589,11 @@ def build_app(build=True, target=APP):
             else:
                 subprocess.run(['codesign', '--force', '--sign', identity, *signing_options, str(path)],
                                check=True, capture_output=True)
-    seal(staging)
+    seal(staging, xp=xp)
     shutil.rmtree(target, ignore_errors=True)
     staging.rename(target)
-    leftover = [name for name in dependencies(target / 'Contents/MacOS' / program.name)
+    leftover = [name for executable in (program, *helper_programs)
+                for name in dependencies(target / 'Contents/MacOS' / executable.name)
                 if not name.startswith(SYSTEM_PREFIXES) and not name.startswith('@rpath/')]
     for library in (target / 'Contents/Frameworks').iterdir():
         leftover += [f'{library.name}: {name}' for name in dependencies(library)
@@ -550,10 +614,10 @@ def build_dmg(build=True, app=None, target=DMG):
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
     try:
-        subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(app), str(stage / 'Neo98.app')], check=True)
+        subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(app), str(stage / app.name)], check=True)
         # The window with background, arrow and icon places (tools/dmg_layout.py).
         subprocess.run([str(neo98.analysis_python()), str(ROOT / 'tools/dmg_layout.py'),
-                        str(stage / 'Neo98.app'), str(target)], check=True)
+                        str(stage / app.name), str(target)], check=True)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
         shutil.rmtree(target.with_name(target.name + '.layout'), ignore_errors=True)
@@ -565,14 +629,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=('app', 'dmg', 'icon'))
     parser.add_argument('--no-build', action='store_true', help='use the existing build/native-app/neo98-host')
-    parser.add_argument('--output', type=Path, help='another place for the bundle than build/Neo98.app')
+    parser.add_argument('--output', type=Path, help='bundle path (default build/neoXP.app)')
     args = parser.parse_args(argv)
     if args.command == 'icon':
-        print(build_icon(BUILD / 'Neo98.icns'))
+        print(build_icon(BUILD / 'neoXP.icns', source=ROOT / 'docs/images/neoxp.png'))
     elif args.command == 'app':
-        build_app(not args.no_build, args.output or APP)
+        build_app(not args.no_build, args.output or XP_APP)
     else:
-        build_dmg(not args.no_build)
+        build_dmg(app=build_app(not args.no_build, XP_APP), target=args.output or XP_APP.with_suffix('.dmg'))
     return 0
 
 

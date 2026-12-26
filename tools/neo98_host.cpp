@@ -27,6 +27,7 @@
 #include "host_mouse_buttons.h"
 #include "host_wheel.h"
 #include "host_settings.h"
+#include "host_xp.h"
 #include "host_setup.h"
 #include "host_single.h"
 #include "host_game_machine.h"
@@ -1695,7 +1696,18 @@ static int GameMachineStateCommand(int argc, char **argv)
 
 int main(int real_argc, char **real_argv)
 {
-    const bool neo_me = std::filesystem::path(HostSettings::Executable()).filename() == "NeoMe";
+    const auto executable = std::filesystem::path(HostSettings::Executable()).filename();
+    if (executable == "neoXP") {
+        if (real_argc > 1 && (!strcmp(real_argv[1], "--help") || !strcmp(real_argv[1], "-h"))) {
+            puts("neoXP starts Windows XP from ~/neoXP/WindowsXP.raw. For Setup, supply ~/neoXP/WindowsXP.iso.");
+            return 0;
+        }
+        const bool monitor = real_argc == 2 && !strcmp(real_argv[1], "--setup-monitor");
+        const auto error = HostXP::Start(HostSettings::BundleContents(), HostSettings::Home(), monitor);
+        HostGameMenu::Alert("neoXP", error);
+        return 1;
+    }
+    const bool neo_me = executable == "NeoMe";
     if (neo_me) {
         // Keep the two app profiles independent even when both run.
         const auto home = HostSettings::Home();
