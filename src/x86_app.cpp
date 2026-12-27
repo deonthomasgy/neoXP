@@ -4,6 +4,7 @@
 #include "x86_xp_compat.h"
 #include "xp_runtime.h"
 #include "xp_nt_version.h"
+#include "xp_shared_data.h"
 #include "xp_luna_shell.h"
 #include "moto_racer_compat.h"
 #include "win98_nonclient.h"
@@ -3851,6 +3852,11 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
         !Map(Win16LdtBase, Win16LdtBytes, 3) || !Map(SystemPageBase, SystemPageBytes, 3) ||
         (arm64 && (!Map(Arm64AreaBase, Arm64AreaBytes, 5) || !Map(Arm64ShadowBase, Arm64ShadowBytes, 3))) || !MapProcessHeap())
         return false;
+    if (XpRuntime::standalone && !arm64) {
+        const XpNt::SharedPage page(XpNt::version);
+        if (!Map(XpNt::UserPage,sizeof page,Prot::Read) ||
+            !Check(cpu->Write(XpNt::UserPage,&page,sizeof page))) return false;
+    }
     // The shared area of the session is mapped in every process of Win98, so
     // this process takes what the session already holds. See
     //
@@ -4949,6 +4955,12 @@ bool Application::RunTurn(unsigned index, unsigned &remaining)
     unsigned allowance = budget;
     state = Running;
     const auto quantum_began = Now();
+    // Publish all three 100 ns clocks before resuming this guest. The
+    // engine can refresh a read-only page without granting guest writes.
+    if (XpRuntime::standalone && !Arm64Process() && image.Base()) {
+        const XpNt::SharedClock clock(TickCount(),quantum_began,CurrentFileTime(),int(EffectiveTimeBias()));
+        if (!Check(cpu->Write(XpNt::UserPage,&clock,sizeof clock))) return false;
+    }
     ++turns_running;
     t.fiber->Resume();
     --turns_running;

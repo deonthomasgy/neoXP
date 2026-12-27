@@ -2,6 +2,7 @@
 // Additional XP imports used by Explorer. The 9x shell and its libraries
 // retain their existing exports and ordinal tables.
 #include "xp_luna_draw.h"
+#include "xp_luna_shell.h"
 #include "xp_luna_panel.h"
 #include "xp_start.h"
 namespace X86
@@ -12,6 +13,17 @@ unsigned Application::XpExplorerImport(const char *dll, const char *name, unsign
         const char *dll, *name;
         unsigned argc, ordinal = 0;
     };
+    if (XpRuntime::standalone) {
+        static constexpr Entry standalone[] = {
+#include "x86_xp_boot_imports.inc"
+        };
+        for (const auto &e : standalone) {
+            const bool byName = name && (!e.ordinal || Same(dll, "OLEAUT32.DLL")) && !strcmp(e.name, name);
+            if (!Same(dll, e.dll) || (!byName && (name || !ordinal || e.ordinal != ordinal))) continue;
+            if (const auto slot = FindImport("NEOXP.EXPLORER", e.name)) return GateBase + 16*(slot-1);
+            return NewImport("NEOXP.EXPLORER", e.name, e.argc);
+        }
+    }
     static constexpr Entry extensions[] = {
         {"BROWSEUI.DLL", "UEMRegisterNotify", 2, 118},
         {"KERNEL32.DLL", "CreateEventW", 4},
@@ -91,12 +103,21 @@ unsigned Application::XpExplorerImport(const char *dll, const char *name, unsign
 
 unsigned Application::XpExplorerApi(ApiName name, const unsigned *a)
 {
+    auto startLink = [&](unsigned entry) -> const XpShortcut::Shortcut * {
+        if (!XpRuntime::standalone) return nullptr;
+        const auto *pin = XpShortcut::FromItem(entry,xp_explorer_objects.pins,
+            [&](unsigned p, void *out, unsigned size) {
+                return virtual_memory.Access(p,size,false) && Read(p,out,size);
+            });
+        return pin && XpShortcut::Resolve(files,*pin) ? pin : nullptr;
+    };
     auto startPlace = [&](unsigned entry) {
         if (!modules[0].pe) return XpStart::Place{};
         return XpStart::Resolve(entry, modules[0].handle, modules[0].pe->SizeOfImage(),
             [&](unsigned p, void *out, unsigned size) { return Read(p, out, size); });
     };
     switch (name.id) {
+#include "x86_xp_boot.inc"
 #include "x86_xp_taskband.inc"
 #include "x86_xp_start_panel.inc"
 #include "x86_xp_start_objects.inc"
@@ -172,6 +193,12 @@ unsigned Application::XpExplorerApi(ApiName name, const unsigned *a)
     API_CASE("DelayLoadFailureHook") {
         if (!a[0] || a[1] <= 65535) return 0;
         const char *library = ReadString(a[0]);
+        if (XpRuntime::standalone && (Same(library,"OLE32.DLL") || Same(library,"MPR.DLL") ||
+            Same(library,"NETAPI32.DLL") || Same(library,"UXTHEME.DLL") ||
+            Same(library,"SHDOCVW.DLL") || Same(library,"BROWSEUI.DLL"))) {
+            char target[64]; snprintf(target,sizeof target,"%s",library);
+            return XpExplorerImport(target,ReadString(a[1]),0);
+        }
         if (Same(library, "USERENV.DLL"))
             return XpExplorerImport("USERENV.DLL", ReadString(a[1]), 0);
         if (Same(library, "WINSTA.DLL"))

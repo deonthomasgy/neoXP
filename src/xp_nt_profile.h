@@ -26,6 +26,16 @@ struct Profile {
         char text[260];
         unsigned type = 1;
     };
+    // These values from the XP SOFTWARE hive are only installed on a
+    // standalone drive. Keep the compatibility shell's own registrations.
+    struct ShellEntry {
+        char path[160];
+        const char *name;
+        char text[260];
+        unsigned type;
+    };
+    ShellEntry shell[72] = {};
+    unsigned shell_count = 0;
     Entry values[32] = {};
     unsigned count = 0;
     static constexpr char current[] = "Software\\Microsoft\\Windows NT\\CurrentVersion";

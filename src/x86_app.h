@@ -4,6 +4,7 @@
 #include "x86_state.h"
 #include "api_name.h"
 #include "xp_scm.h"
+#include "xp_shortcut.h"
 #include "win98_selector_table.h"
 #include "pe32.h"
 #include "registry.h"
@@ -809,6 +810,18 @@ private:
         unsigned toolbar = 0;
         unsigned values[6] = {};
     } xp_task_metrics;
+    // XP's standalone shell hosts the local COM apartments and the shell
+    // class factories itself. No guest object or registration crosses
+    // application lifetimes.
+    struct XpApartment { unsigned thread, mode, refs; };
+    struct XpFactory { unsigned id[4], object, context, cookie; };
+    struct XpExplorerObjects {
+        XpShortcut::IdList pins[XpShortcut::Count] = {};
+        unsigned pin_list = 0, pin_images[XpShortcut::Count] = {};
+        XpApartment apartments[64] = {};
+        XpFactory factories[32] = {};
+        unsigned next_cookie = 1;
+    } xp_explorer_objects;
     bool NativeProcedure(const char *, const char *, unsigned, unsigned *, bool allow_missing);
     bool NativeModule(const char *) const;
     // Win98 module search over the mounted tree; src/x86_modules.cpp.

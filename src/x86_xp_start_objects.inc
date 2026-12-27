@@ -87,7 +87,7 @@
         if (API_IS(name, "CoCreateInstance")) {
             if (XpLuna::start_panel && !a[1] && (a[2] & 1) && guid(a[0], clsidPin) && guid(a[3], interfaces[PinList]))
                 return create(PinList, a[4]);
-            const auto proc = ModuleProcedure(FindModule("OLE32.DLL"), "CoCreateInstance", 0);
+            const auto proc = XpRuntime::standalone ? 0 : ModuleProcedure(FindModule("OLE32.DLL"), "CoCreateInstance", 0);
             // CLSID_PersonalStartMenu is new in XP. For IShellMenu, bind
             // a standard MenuBand to the profile's CSIDL_PROGRAMS folder.
             // The native deskbar will own positioning, navigation and launch.
@@ -141,6 +141,7 @@
                 Free(mem);
                 return status;
             }
+            if (!proc && XpRuntime::standalone) return XpExplorerApi("XPCreateLocalClass", a);
             return proc ? Call(proc, a, 5) : 0x80040154;
         }
         if (API_IS(name, "AssocCreate")) {
@@ -209,6 +210,7 @@
             "C:\\WINDOWS\\Start Menu\\Programs\\Accessories\\Notepad.lnk"
         };
         constexpr unsigned count = sizeof programs / sizeof programs[0];
+        static_assert(XpShortcut::Count == count);
         const bool skip = API_IS(name, "PinsSkip");
         if (!skip && (!API_IS(name, "PinsNext") || (!a[3] && a[1] != 1) ||
                       (a[1] && (!a[2] || !virtual_memory.Access(a[2], 4 * (a[1] < count ? a[1] : count), true))) ||
@@ -217,7 +219,13 @@
         if (!toPidl) return unsupported;
         unsigned fetched = 0;
         while (h.position < count && fetched < a[1]) {
-            const char *path = programs[h.position++];
+            const unsigned index = h.position++;
+            const char *path = programs[index];
+            if (XpRuntime::standalone) {
+                const auto &pin = XpShortcut::Installed[index];
+                if (!XpShortcut::Resolve(files,pin)) continue;
+                path = pin.link;
+            }
             unsigned node = 0;
             if (files.store.Lookup(path, node)) continue;
             if (!skip) {
@@ -226,6 +234,10 @@
                 const auto item = Call(toPidl, &text, 1);
                 Free(text);
                 if (!item) continue;
+                if (XpRuntime::standalone)
+                    xp_explorer_objects.pins[index].Read(item,[&](unsigned p, void *out, unsigned bytes) {
+                        return virtual_memory.Access(p,bytes,false) && Read(p,out,bytes);
+                    });
                 Write32(a[2] + 4 * fetched, item);
             }
             ++fetched;

@@ -7,6 +7,8 @@ API(KERNEL32,U,GetLastError,(void));
 API(KERNEL32,U,GetVersion,(void));
 API(KERNEL32,U,GetVersionExA,(void *));
 API(KERNEL32,U,GetVersionExW,(void *));
+API(KERNEL32,U,VirtualQuery,(const volatile void *,void *,U));
+API(KERNEL32,void,Sleep,(U));
 API(KERNEL32,U,GetSystemDirectoryA,(char *,U));
 API(KERNEL32,U,GetModuleHandleA,(const char *));
 API(KERNEL32,U,GetProcAddress,(U,const char *));
@@ -52,6 +54,20 @@ static U query(void)
               version[3] == 2600 && version[4] == 2 && version[69] == 3);
         CHECK(GetSystemDirectoryA(directory,sizeof directory) == sizeof expected - 1);
         for (U i = 0; i < sizeof expected; ++i) CHECK(directory[i] == expected[i]);
+        // XP applications can read OS details and clocks directly via
+        // KUSER_SHARED_DATA, without ever calling the matching APIs.
+        const volatile U *shared = (const volatile U *)0x7ffe0000u;
+        U memory[7] = {0};
+        CHECK(VirtualQuery(shared, memory, sizeof memory) == sizeof memory);
+        CHECK(memory[0] == 0x7ffe0000u && memory[4] == 0x1000 && memory[5] == 2);
+        CHECK(shared[0x26c/4] == version[1] && shared[0x270/4] == version[2]);
+        CHECK(shared[0x264/4] == 1 && (shared[0x268/4] & 1));
+        const volatile W *root = (const volatile W *)(shared + 0x30/4);
+        for (U i = 0; i < 10; ++i) CHECK(root[i] == (U)expected[i]);
+        CHECK(!root[10]);
+        U tick = shared[0];
+        Sleep(100);
+        CHECK(shared[0] != tick && shared[6] && shared[6] == shared[7]);
     }
     U manager = OpenSCManagerW(0, 0, 5); // CONNECT | ENUMERATE_SERVICE
     CHECK(manager);

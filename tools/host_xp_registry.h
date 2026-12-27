@@ -181,6 +181,91 @@ inline bool DisplayPages(const Hive &hive, View classes)
     return matches(hive.value(path,"",1),XpDisplay::extension);
 }
 
+// Restrict shell defaults to file associations, desktop namespace
+// identifiers and their display metadata. Never copy arbitrary open
+// commands, extension servers or executable paths from the hive.
+inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile)
+{
+    using Entry = XpNt::Profile::ShellEntry;
+    auto field = [&](View key, const char *path, const char *name) {
+        if (profile.shell_count >= sizeof profile.shell / sizeof(Entry)) return;
+        Entry &entry = profile.shell[profile.shell_count];
+        if (std::strlen(path) >= sizeof entry.path) return;
+        unsigned type = 1;
+        View value = hive.value(key,name,type);
+        if (!value.n) value = hive.value(key,name,type=2);
+        if (!value.n && !std::strcmp(name,"Attributes")) {
+            value = hive.value(key,name,type=4);
+            if (!value.n) value = hive.value(key,name,type=3);
+        }
+        if (!value.n) return;
+        if (type == 4 || type == 3) {
+            if (value.n != 4) return;
+            std::memcpy(entry.text,value.p,4);
+        } else {
+            if (value.n&1 || value.n/2 > sizeof entry.text) return;
+            unsigned n = 0;
+            for (; n<value.n/2; ++n) {
+                const unsigned c = value.word(n*2);
+                if (!c) break;
+                if (n+1 >= sizeof entry.text || c >= 256) return;
+                entry.text[n] = char(c);
+            }
+            entry.text[n] = 0;
+            // Use the local path of the imported Windows tree, never a
+            // variable inherited from the Mac hosting the guest.
+            unsigned prefix = entry.text[0]=='@';
+            const char *part = entry.text+prefix;
+            if (n>=prefix+12 && !strncasecmp(part,"%SystemRoot%",12)) {
+                std::memmove(entry.text+prefix+10,part+12,n-prefix-12+1);
+                std::memcpy(entry.text+prefix,"C:\\WINDOWS",10);
+            }
+            type=1;
+        }
+        std::strcpy(entry.path,path);
+        entry.name=name;
+        entry.type=type;
+        ++profile.shell_count;
+    };
+    const auto classes = hive.child(hive.root,"Classes");
+    const auto links = hive.child(classes,"lnkfile");
+    field(hive.child(classes,".lnk"),"Software\\Classes\\.lnk","");
+    for (const char *name : {"","NeverShowExt","IsShortcut"})
+        field(links,"Software\\Classes\\lnkfile",name);
+    field(hive.child(links,"CLSID"),"Software\\Classes\\lnkfile\\CLSID","");
+    field(hive.child(hive.child(links,"shellex"),"IconHandler"),
+          "Software\\Classes\\lnkfile\\shellex\\IconHandler","");
+    auto space = hive.root;
+    for (const char *key : {"Microsoft","Windows","CurrentVersion","Explorer","Desktop","NameSpace"})
+        space = hive.child(space,key);
+    const auto ids = hive.child(classes,"CLSID");
+    for (const char *id : {
+            "{00021401-0000-0000-C000-000000000046}", // Shortcut
+            "{20D04FE0-3AEA-1069-A2D8-08002B30309D}", // Computer
+            "{208D2C60-3AEA-1069-A2D7-08002B30309D}", // Network Places
+            "{450D8FBA-AD25-11D0-98A8-0800361B1103}", // Documents
+            "{645FF040-5081-101B-9F08-00AA002F954E}", // Recycle Bin
+            "{21EC2020-3AEA-1069-A2DD-08002B30309D}", // Control Panel
+            "{2227A280-3AEA-1069-A2DE-08002B30309D}", // Printers
+            "{2559A1F0-21D7-11D4-BDAF-00C04F60B9F0}", // Search
+            "{2559A1F1-21D7-11D4-BDAF-00C04F60B9F0}", // Help
+            "{2559A1F3-21D7-11D4-BDAF-00C04F60B9F0}"  // Run
+        }) {
+        char path[160];
+        std::snprintf(path,sizeof path,"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Desktop\\NameSpace\\%s",id);
+        field(hive.child(space,id),path,"");
+        const auto cls = hive.child(ids,id);
+        std::snprintf(path,sizeof path,"Software\\Classes\\CLSID\\%s",id);
+        field(cls,path,"");
+        field(cls,path,"LocalizedString");
+        const auto icon = hive.child(cls,"DefaultIcon");
+        std::snprintf(path,sizeof path,"Software\\Classes\\CLSID\\%s\\DefaultIcon",id);
+        for (const char *name : {"","empty","full"}) field(icon,path,name);
+        std::snprintf(path,sizeof path,"Software\\Classes\\CLSID\\%s\\ShellFolder",id);
+        field(hive.child(cls,"ShellFolder"),path,"Attributes");
+    }
+}
+
 inline bool Software(const Bytes &data, XpNt::Profile &profile)
 {
     const Hive hive(data);
@@ -205,6 +290,7 @@ inline bool Software(const Bytes &data, XpNt::Profile &profile)
     // their display names. Do not replace any of the guest's COM servers.
     const auto commands = hive.child(hive.child(hive.root,"Classes"),"CLSID");
     profile.display = DisplayPages(hive,commands);
+    ShellDefaults(hive,profile);
     for (const char *clsid : {"{2559A1F0-21D7-11D4-BDAF-00C04F60B9F0}",
                               "{2559A1F1-21D7-11D4-BDAF-00C04F60B9F0}",
                               "{2559A1F3-21D7-11D4-BDAF-00C04F60B9F0}"}) {

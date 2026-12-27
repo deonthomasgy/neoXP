@@ -39,6 +39,10 @@ unsigned Application::DrawTextApi(ApiName name,const unsigned *a)
     Gdi::TEXTMETRICA check={};if(count&&Gdi::GetTextMetricsA(a[0],&check)&&
         (check.tmCharSet==128||check.tmCharSet==129||check.tmCharSet==130||check.tmCharSet==134||check.tmCharSet==136)){last_error=50;return 0;}
     int saved=Gdi::SaveDC(a[0]);if(!saved)return 0;
+    if (XpLuna::Tasks(a[0])) {
+        Gdi::SetBkMode(a[0],Gdi::TRANSPARENT);
+        Gdi::SetTextColor(a[0],0xffffff);
+    }
     if(!(flags&0x100))Gdi::IntersectClipRect(a[0],r.left,r.top,r.right,r.bottom);
     // USER fit and1224:132F/1395 end-ellipsis assembly, which serves the end
     // and the word ellipsis alike. This bounded adapter supports NOPREFIX;

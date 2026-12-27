@@ -1065,13 +1065,13 @@ void ShowPreferences(const Info &info)
         NSView *view = preferences.contentView;
         preferences_target = [NEO98Preferences new];
         preferences_target.machine = Text(info.machine);
-        Label(view, XpRuntime::standalone ? @"Standalone Windows XP applications" :
+        Label(view, XpRuntime::standalone ? @"Standalone Windows XP" :
                      xp ? @"Windows XP compatibility desktop" : @"Machine",
               NSMakeRect(24, h - 46, w - 48, 24), 16, true);
         NSTextField *body = Label(view, Text(text), NSMakeRect(24, 92, w - 48, h - 146), 12);
         body.selectable = YES;
         Label(view,
-              XpRuntime::standalone ? @"These applications share an XP-only drive. Open neoXP without a shortcut to use the compatibility desktop." :
+              XpRuntime::standalone ? @"The standalone desktop and apps share an XP-only drive. Open neoXP directly to use the compatibility desktop." :
               xp ? @"Choose an imported neoXP folder to switch desktops after a restart. The Windows Me compatibility files are in Runtime."
                  : @"Change drives, CD-ROM, scale and networking in the menu bar. Settings are saved here. "
                     @"A new machine folder takes effect after restarting the machine.",

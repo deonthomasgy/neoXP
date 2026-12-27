@@ -15,7 +15,7 @@ unsigned Application::XpCrtImport(const char *dll, const char *name, unsigned)
     static constexpr Entry entries[] = {
         {"__wgetmainargs", 5}, {"_XcptFilter", 2}, {"_except_handler3", 4},
         {"wcsncmp", 3}, {"wcscmp", 2}, {"_wcsicmp", 2}, {"wcscpy", 2},
-        {"wcslen", 1}, {"_wtol", 1}, {"_wtoi", 1}, {"_getche", 0}, {"printf", 1},
+        {"wcslen", 1}, {"_wtol", 1}, {"_wtoi", 1}, {"_strlwr",1}, {"_getche", 0}, {"printf", 1},
         {"wcstoul",3}, {"wcschr",2}, {"wcsncpy",3}, {"_wcsrev",1}, {"iswctype",2},
     };
     for (const auto &entry : entries) {
@@ -33,6 +33,10 @@ unsigned Application::XpCrtApi(ApiName name, const unsigned *a)
     };
     auto error = [&](unsigned code) { SetCrtErrno(code); return ~0u; };
     switch (name.id) {
+    API_CASE("_strlwr") {
+        if (a[0] < 0x10000) { SetCrtErrno(22); return 0; }
+        return Api("CharLowerA", a);
+    }
     API_CASE("__wgetmainargs") {
         if (a[3] || !a[4] || !virtual_memory.Access(a[4], 4, false)) return error(22);
         for (unsigned i = 0; i < 3; ++i)

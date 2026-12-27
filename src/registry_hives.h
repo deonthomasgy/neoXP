@@ -622,6 +622,15 @@ class Import
         if (input.xp_profile) {
             XpShellDefaults();
             if (input.nt) {
+                if (nt_only) {
+                    for (unsigned i=0; i<input.nt->shell_count; ++i) {
+                        const auto &entry = input.nt->shell[i];
+                        if (entry.type == 4 || entry.type == 3)
+                            Put(0,Text(entry.path),Text(entry.name),entry.type,{entry.text,4});
+                        else
+                            PutText(0,Text(entry.path),entry.name,Text(entry.text));
+                    }
+                }
                 if (!nt_only && input.nt->display) {
                     for (const char *id : XpDisplay::classes) {
                         // The Desk handler uses a per-sheet class factory.
@@ -1185,6 +1194,14 @@ class Import
     }
     void XpShellDefaults()
     {
+        // The XP-only profile has no imported 9x user hive. Use the XP
+        // wallpaper installed on drive C and replay user choices over it.
+        if (nt_only) {
+            const auto desktop = Text(".DEFAULT\\Control Panel\\Desktop");
+            PutText(1, desktop, "Wallpaper", Text("C:\\WINDOWS\\Web\\Wallpaper\\Bliss.bmp"));
+            PutText(1, desktop, "TileWallpaper", Text("0"));
+            PutText(1, desktop, "WallpaperStyle", Text("2"));
+        }
         // These virtual desktop items belong to the Me Internet setup.
         // Leave the namespace and every file on the desktop intact, and
         // replay any per-user override after these defaults.

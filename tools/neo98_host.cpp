@@ -1389,7 +1389,10 @@ static int HandToRunningHost(const std::string &folder, long owner, int argc, ch
         else if (!strcmp(argv[i], "--command") && i + 1 < argc) { command = true; ++i; }
         else if (!strcmp(argv[i], "--game-machine-open") && i + 1 < argc) games.push_back(RealPath(argv[++i]));
     }
-    if (exe && (command || strcasecmp(exe, "C:\\WINDOWS\\EXPLORER.EXE"))) {
+    // An XP-only drive may already be running just an application.
+    // Let the owner start Explorer if the desktop isn't present yet.
+    if (exe && (command || strcasecmp(exe, "C:\\WINDOWS\\EXPLORER.EXE") ||
+                (native_xp && HostXP::Standalone(folder)))) {
         // A guest path goes as it is, a file of this Mac by its full path.
         const bool guest = exe[0] && exe[1] == ':' && exe[2] == '\\';
         char real[PATH_MAX];
@@ -2360,7 +2363,7 @@ int main(int real_argc, char **real_argv)
         }
     };
     // The window of a game machine carries the name of its game.
-    static const std::string window_name = game_machine_folder.empty() ? std::string(XpRuntime::standalone ? "neoXP - Standalone XP application" : native_xp ? "neoXP - Native compatibility desktop" : neo_me ? "NeoMe - Windows Me on ARM64" : "Neo98 - Windows 98 on ARM64")
+    static const std::string window_name = game_machine_folder.empty() ? std::string(XpRuntime::standalone ? "neoXP - Standalone XP" : native_xp ? "neoXP - Native compatibility desktop" : neo_me ? "NeoMe - Windows Me on ARM64" : "Neo98 - Windows 98 on ARM64")
                                                                        : HostGameMachine::Leaf(game_machine_folder);
     SDL_Window *window = SDL_CreateWindow(window_name.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                           800 * scale, 600 * scale,
@@ -5090,7 +5093,9 @@ int main(int real_argc, char **real_argv)
     // (Sound::Mixer::Beat).
     while (running) {
         Sound::Shared().Beat();
-        hardware.Pump(*a,game_machine_folder.empty());
+        // XP-only desktops don't need the companion hardware tray program
+        // or its 9x drivers installed into the imported Windows folders.
+        hardware.Pump(*a,game_machine_folder.empty() && !XpRuntime::standalone);
 #ifdef NEO98_WITH_HOST_MEDIA
         media.Pump();
         // Kodi's window is recorded while the guest shows it somewhere.

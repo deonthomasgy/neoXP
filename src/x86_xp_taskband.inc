@@ -5,6 +5,31 @@
     API_CASE("XPStartNotify") {
         char host[64] = {};
         User::GetClassName(a[0], host, sizeof host);
+        auto unsupported = [&]() {
+            // Keep an unavailable namespace command out of the partial XP
+            // shell-extension path. Other desktop operations stay live.
+            const unsigned title = String("neoXP Standalone");
+            const unsigned text = String("This command is unavailable in the standalone preview. "
+                                         "Open neoXP directly to use the compatibility desktop.");
+            const unsigned args[] = {a[0],text,title,0x40};
+            if (title && text) MessageBoxApi("MessageBoxA",args);
+            if (title) Free(title);
+            if (text) Free(text);
+            return 1u;
+        };
+        if (XpRuntime::standalone && !strcmp(host,"SHELLDLL_DefView") &&
+            XpLuna::Class(User::Parent(a[0]),"Progman")) {
+            unsigned notify[4] = {};
+            if (a[3] && virtual_memory.Access(a[3],sizeof notify,false) && Read(a[3],notify,sizeof notify) &&
+                User::Parent(notify[0]) == a[0] && XpLuna::Class(notify[0],"SysListView32")) {
+                // A double click first sends NM_DBLCLK, then LVN_ITEMACTIVATE.
+                // Consume the former and notify the user only once.
+                if (int(notify[2]) == -3 && notify[3] != ~0u) return 1;
+                if (int(notify[2]) == -4 || (int(notify[2]) == -114 && notify[3] != ~0u))
+                    return unsupported();
+            }
+            return 0;
+        }
         if (!strcmp(host,"MSTaskSwWClass")) {
             // XP gives each toolbar button I_IMAGENONE and supplies the
             // target HWND at the start of its custom-draw item data. The
@@ -41,7 +66,16 @@
         const bool ok = Store(mem, item, sizeof item) && Api("SendMessageA", get) && Read(mem, item, sizeof item);
         Free(mem);
         if (!ok) return 0;
-        const auto command = startPlace(item[8]).command;
+        // XP-only Explorer has no in-process shell-extension broker. Match
+        // its list entry to the PIDL issued by IPinnedList, then launch
+        // the local XP program once this notification has unwound.
+        if (const auto *pin = startLink(item[8])) {
+            RequestOpen(pin->program);
+            return 1;
+        }
+        const auto place = startPlace(item[8]);
+        if (XpRuntime::standalone && place.icon) return unsupported();
+        const auto command = place.command;
         if (command == XpStart::Action::None) return 0;
         const unsigned tray = User::FindWindow("Shell_TrayWnd", nullptr);
         if (!tray || User::WindowProcess(tray) != process_id) return 0;
@@ -111,6 +145,42 @@
             unsigned item[9] = {};
             if (!strcmp(host, "DesktopSFTBarHost") && Read(a[3], item, sizeof item) &&
                 (item[0] & 6) == 6 && item[7] < 256) {
+                // All the pinned .lnk files initially share the generic
+                // document slot. Append the verified program's icon once
+                // per image list, leaving that shared slot untouched.
+                if (!item[7] && !(item[0] & ~7u)) {
+                    if (const auto *pin = startLink(item[8])) {
+                        const unsigned get[] = {a[0], 0x1002, 0, 0};
+                        const unsigned list = Api("SendMessageA", get);
+                        auto &state = xp_explorer_objects;
+                        if (list != state.pin_list) {
+                            state.pin_list = list;
+                            memset(state.pin_images, 0, sizeof state.pin_images);
+                        }
+                        unsigned &index = state.pin_images[pin - XpShortcut::Installed];
+                        if (!index && list) {
+                            const unsigned replace = ModuleProcedure(FindModule("COMCTL32.DLL"), "ImageList_ReplaceIcon", 0);
+                            unsigned icon = 0, small = 0;
+                            if (replace) ShellExtractIconPair(pin->program, 0, 24, 24, 0, icon, small);
+                            if (icon) {
+                                const unsigned add[] = {list, ~0u, icon};
+                                const unsigned image = Call(replace, add, 3);
+                                if (image != ~0u) index = image;
+                                ImageApi("DestroyIcon", &icon);
+                            }
+                            if (small) ImageApi("DestroyIcon", &small);
+                        }
+                        if (index) {
+                            item[7] = index;
+                            const unsigned copy = Allocate(64);
+                            unsigned value = 0, args[16] = {a[0], a[1], a[2], copy};
+                            const bool inserted = copy && Store(copy, item, sizeof item) &&
+                                XpUnicodeApi(name, args, value);
+                            if (copy) Free(copy);
+                            if (inserted) return value;
+                        }
+                    }
+                }
                 const auto place = startPlace(item[8]);
                 const char *file = place.module;
                 const unsigned id = place.icon;

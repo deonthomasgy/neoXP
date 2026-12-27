@@ -228,7 +228,7 @@ std::string com_endpoints[4];
         [NSApp orderFrontStandardAboutPanelWithOptions:@{
             NSAboutPanelOptionApplicationName : HostXP::NativeHost() ? @"neoXP" : @"Neo98",
             NSAboutPanelOptionCredits : [[NSAttributedString alloc]
-                initWithString:XpRuntime::standalone ? @"Standalone Windows XP applications on Apple silicon." : HostXP::NativeHost()
+                initWithString:XpRuntime::standalone ? @"Standalone Windows XP desktop and applications on Apple silicon." : HostXP::NativeHost()
                     ? @"Windows XP Explorer on Apple silicon with Windows Me compatibility libraries."
                     : @"Windows 98 applications on your Apple silicon Mac."],
         }];

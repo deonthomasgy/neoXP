@@ -10,6 +10,7 @@
 #include "win98_win16_module.h"
 #include "x86_app.h"
 #include "xp_runtime.h"
+#include "xp_shell_classes.h"
 #include "x86_xp_compat.h"
 #include "arm64_cpu.h"
 #include <stdio.h>
@@ -340,6 +341,15 @@ const Application::Arm64SystemModule *Application::FindArm64SystemModule(const c
 }
 unsigned Application::LoadModule(const char *input, unsigned parent)
 {
+    // Do not add System32 to the process search order. The XP-only
+    // Explorer uses these three installed DLLs in place of the native
+    // providers that remain the default for standalone guest applications.
+    if (XpRuntime::standalone && xp_compatibility && !Arm64Process() && input &&
+        Same(modules[0].path, "C:\\WINDOWS\\explorer.exe")) {
+        if (Same(input, "comctl32.dll")) input = "C:\\WINDOWS\\system32\\comctl32.dll";
+        if (Same(input, "shlwapi.dll")) input = "C:\\WINDOWS\\system32\\shlwapi.dll";
+        if (Same(input, "shell32.dll")) input = "C:\\WINDOWS\\system32\\shell32.dll";
+    }
     // SYSDM requests its Computer Name extension by leaf. Keep the XP
     // system32 directory out of the general 9x library search order.
     if (xp_compatibility && input && Same(input, "netid.dll") &&
@@ -380,6 +390,9 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
     char path[260] = {};
     const bool bare = Leaf(name) == name && !strchr(name, ':');
     bool provider = NativeModule(name);
+    if (XpRuntime::standalone && xp_compatibility && !Arm64Process() &&
+        Same(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
+        (Same(name,"OLE32.DLL") || Same(name,"OLEAUT32.DLL") || Same(name,"USERENV.DLL"))) provider = true;
     if (!bare && !files.FullPath(name, path))
     {
         char system[260];
@@ -678,6 +691,46 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
     const unsigned binding = app.binding_module;
     const char *importer = binding < ModuleCapacity && app.modules[binding].kind ? app.modules[binding].path
                                                                      : app.modules[0].path;
+    const bool xp_shell = XpRuntime::standalone && xp_compatibility && !app.Arm64Process() &&
+                          Same(app.modules[0].path, "C:\\WINDOWS\\explorer.exe");
+    const bool xp_library = xp_shell && binding &&
+        (Same(importer, "C:\\WINDOWS\\system32\\comctl32.dll") ||
+         Same(importer, "C:\\WINDOWS\\system32\\shell32.dll") ||
+         Same(importer, "C:\\WINDOWS\\system32\\shlwapi.dll") ||
+         Same(importer, "C:\\WINDOWS\\system32\\browseui.dll") ||
+         Same(importer, "C:\\WINDOWS\\system32\\shdocvw.dll"));
+    // XP's shell also imports functions from optional components. Use
+    // the host's normal unimplemented-call trap for those references.
+    // A call fails with the precise DLL and symbol. No fabricated return
+    // value or guessed argument count is passed back to the caller.
+    auto unavailable = [&]() {
+        char symbol[32];
+        if (!name) snprintf(symbol, sizeof symbol, "ordinal_%u", ordinal);
+        *address = app.NewImport(dll, name ? name : symbol, ~0u);
+        return *address != 0;
+    };
+    if (xp_shell && (!binding || xp_library)) {
+        *address = 0;
+        if (Same(dll, "NTDLL.DLL") && name && !strcmp(name, "RtlUnwind"))
+            return app.NativeProcedure("KERNEL32.DLL", name, 0, address, false);
+        if (Same(dll, "MSVCRT.DLL"))
+            *address = app.XpCrtImport(dll, name, ordinal);
+        else if (!binding || Same(dll, "OLE32.DLL") || Same(dll, "OLEAUT32.DLL") ||
+                 (Same(dll, "GDI32.DLL") && name && !strcmp(name, "MaskBlt") &&
+                  Same(importer, "C:\\WINDOWS\\system32\\comctl32.dll")) ||
+                 (Same(dll, "USER32.DLL") && name && strcmp(name, "SendMessageW")) ||
+                 (Same(dll, "SHLWAPI.DLL") && Same(importer, "C:\\WINDOWS\\system32\\browseui.dll")))
+            *address = app.XpExplorerImport(dll, name, ordinal);
+        if (!*address && (Same(dll, "NTDLL.DLL") || Same(dll, "KERNEL32.DLL") || Same(dll, "ADVAPI32.DLL"))) {
+            *address = app.XpNtImport(dll, name, ordinal);
+            if (!*address) *address = app.XpExplorerImport(dll, name, ordinal);
+        }
+        if (*address) return true;
+        if (Same(dll, "OLE32.DLL") || Same(dll, "OLEAUT32.DLL") || Same(dll, "NTDLL.DLL") ||
+            Same(dll, "RPCRT4.DLL") || Same(dll, "CRYPT32.DLL") || Same(dll, "CRYPTUI.DLL") ||
+            (!binding && (Same(dll, "BROWSEUI.DLL") || Same(dll, "SHDOCVW.DLL"))))
+            return unavailable();
+    }
     if (xp_compatibility && !binding && !app.Arm64Process() && XpCompat::Notepad(importer) && name &&
         ((Same(dll,"SHELL32.DLL") && !strcmp(name,"ShellAboutW")) ||
          (Same(dll,"USER32.DLL") && !strcmp(name,"WinHelpW")))) {
@@ -770,6 +823,9 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
     }
     else
         *address = app.ModuleProcedure(module, name, ordinal, 0, true);
+    if (!*address && xp_library && (Same(dll, "ADVAPI32.DLL") || Same(dll, "KERNEL32.DLL") ||
+                                     Same(dll, "USER32.DLL")))
+        return unavailable();
     if (!*address)
     {
         app.last_error = 127;
@@ -796,6 +852,10 @@ unsigned Application::ModuleProcedure(unsigned index, const char *name, unsigned
     if (index >= ModuleCapacity || !modules[index].kind || modules[index].unloading || recursion >= 16)
         return 0;
     auto &m = modules[index];
+    if (XpRuntime::standalone && xp_compatibility && !Arm64Process() && m.kind == 2 &&
+        Same(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
+        (Same(Leaf(m.path),"OLE32.DLL") || Same(Leaf(m.path),"OLEAUT32.DLL") || Same(Leaf(m.path),"USERENV.DLL")))
+        return XpExplorerImport(Leaf(m.path),name,ordinal);
     // Both imports and GetProcAddress go through the same process-local
     // manager. The host's 9x export table remains unchanged.
     if (xp_compatibility && name && !Arm64Process() && Same(Leaf(m.path),"ADVAPI32.DLL"))

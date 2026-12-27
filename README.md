@@ -7,9 +7,10 @@ neoXP runs 32-bit Windows XP programs on Apple silicon. The host is a native ARM
 | Profile | What opens | Required files |
 | --- | --- | --- |
 | Standalone | An individual program. Notepad opens by default. Calculator and the Service Controller also run. | An extracted XP installation only |
+| Standalone desktop preview | XP Explorer with Luna, the two-column Start menu and the XP taskbar. Shares the standalone applications' drive. | The same extracted XP installation only |
 | Desktop | XP Explorer, the two-column Start menu, the taskbar and a desktop with shortcuts | An extracted XP installation and a local Windows Me compatibility layer |
 
-Both profiles have been tested with **32-bit English Windows XP Professional SP3**. Compatibility varies by program. Standalone cannot yet run a full Explorer desktop. The desktop uses the installed XP Explorer, Control Panel launchers, System Properties and Display Properties. The Background page, several shell libraries and some controls still rely on Windows Me. If the XP display components are unavailable, neoXP uses the compatibility display applet.
+Both profiles have been tested with **32-bit English Windows XP Professional SP3**. Compatibility varies by program. The regular desktop uses the installed XP Explorer, Control Panel launchers, System Properties and Display Properties. The Background page, several shell libraries and some controls still rely on Windows Me. If the XP display components are unavailable, neoXP uses the compatibility display applet.
 
 ## Build on macOS
 
@@ -48,7 +49,24 @@ Double-click **neoXP Notepad** or **neoXP Calculator**. These local launchers us
 
 Notepad supports opening, editing and saving small ANSI text files, Find and Replace, and the date and time command. Its underlying editor has a size and character-set limit. Unsupported files are protected from being overwritten. Printing and some common dialogs remain incomplete.
 
-## Desktop
+## Standalone desktop preview
+
+With the standalone profile imported and the native app in `/Applications`, run this once to create the Finder shortcut.
+
+```sh
+python3 tools/xp_shortcuts.py --desktop
+open "$HOME/Applications/neoXP Standalone.app"
+```
+
+In Finder, press **Shift–Command–G**, enter `~/Applications`, then double-click **neoXP Standalone**. The shortcut starts the same host as this Terminal command.
+
+```sh
+open -n /Applications/neoXP.app --args --machine "$HOME/neoXP-standalone" --exe 'C:\WINDOWS\explorer.exe'
+```
+
+Explorer loads XP's own `shell32.dll`, `shlwapi.dll`, `comctl32.dll`, `browseui.dll` and `shdocvw.dll` from System32. The XP-only profile needs no Windows Me installation. Try the Calculator, Minesweeper and Notepad pins. The preview has limited folder navigation, Control Panel, Run and program support. Save your work and quit neoXP with **Command–Q**. Opening the regular app directly starts the separate compatibility desktop.
+
+## Compatibility desktop
 
 Use your own installed 32-bit English XP Professional SP3 disk and your own [NeoMe installation](docs/NEOME.md). The importer expects a raw disk with one NTFS Windows installation. Shut down Windows before importing. Close NeoMe while copying its compatibility files.
 
@@ -95,6 +113,7 @@ After building the app, these macOS checks use private APFS copies of the profil
 
 ```sh
 python3 tools/test_neoxp_launch.py
+python3 tools/test_neoxp_standalone.py
 python3 tools/test_neoxp_apps.py --xp-only --root "$HOME/neoXP-standalone"
 python3 tools/test_neoxp_sc.py --root "$HOME/neoXP-standalone"
 python3 tools/test_xp_scm_host.py --root "$HOME/neoXP-standalone"

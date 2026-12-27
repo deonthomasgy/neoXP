@@ -136,8 +136,11 @@ void Application::ServeOpenRequests(bool recorded)
     }
     std::vector<std::string> requests;
     requests.swap(open_requests);
+    bool starting_shell = false;
     for (const auto &path : requests)
     {
+        const bool shell = XpRuntime::standalone && !strcasecmp(path.c_str(),"C:\\WINDOWS\\explorer.exe");
+        if (shell && (starting_shell || User::FindWindow("Shell_TrayWnd",nullptr))) continue;
         const unsigned windows = Allocate(260);
         if (!windows)
             break;
@@ -172,6 +175,7 @@ void Application::ServeOpenRequests(bool recorded)
             started = Api("CreateProcessA", create);
             if (started)
             {
+                if (shell) starting_shell = true;
                 const unsigned first[] = {Read32(process)}, second[] = {Read32(process + 4)};
                 Api("CloseHandle", first);
                 Api("CloseHandle", second);

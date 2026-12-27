@@ -256,6 +256,7 @@ class Drive final : public Volume::Backend
         }
         else if (!S_ISDIR(info.st_mode))
             return false;
+        xp_only = !lstat((root + "/.neoxp-standalone").c_str(), &info) && S_ISREG(info.st_mode);
         description = root + (writable ? " (writable)" : " (read-only)");
         LoadVolume(fallback_label);
         return true;
@@ -275,7 +276,7 @@ class Drive final : public Volume::Backend
         Place place;
         if (!Locate(absolute, place, true) || !place.record)
             return false;
-        return Describe(*place.record, place.host, out) || place.record->tombstone;
+        return Describe(*place.record, place.host, out, xp_only) || place.record->tombstone;
     }
     // The host file behind a guest path; empty when there is none.
     std::string HostFile(const char *absolute)
@@ -294,7 +295,7 @@ class Drive final : public Volume::Backend
         if (!folder || index >= folder->records.size())
             return false;
         const auto &record = folder->records[index];
-        Describe(record, place.host + "/" + OnDisk(*folder, record.name), out);
+        Describe(record, place.host + "/" + OnDisk(*folder, record.name), out, xp_only);
         return true;
     }
     U Read(const char *absolute, U offset, void *buffer, U size, U &done) override
@@ -672,6 +673,7 @@ class Drive final : public Volume::Backend
     };
     std::string root, description, label = "Neo98";
     bool writable = true;
+    bool xp_only = false;
     Drive *below = nullptr;
     // A read-only drive keeps the files it last read open: a program reads
     // several data files in turn, and a file of the tree that goes away
@@ -841,12 +843,19 @@ class Drive final : public Volume::Backend
         if (values[0].tv_sec && values[1].tv_sec)
             utimes(path.c_str(), values);
     }
-    static bool Describe(const Record &record, const std::string &host, Volume::Entry &out)
+    static bool Describe(const Record &record, const std::string &host, Volume::Entry &out, bool xp_only = false)
     {
         out = Volume::Entry{};
         snprintf(out.name, sizeof out.name, "%s", record.name.c_str());
         snprintf(out.alias, sizeof out.alias, "%s", record.alias.c_str());
         out.attributes = record.attributes;
+        // The XP folder copy cannot preserve NTFS Hidden and System bits.
+        // Restore them in the guest view so Explorer doesn't treat a
+        // StartUp folder's desktop.ini as a logon program. Do not change
+        // the original file, POSIX flags or the profile's saved index.
+        if (xp_only && !(out.attributes & 16) &&
+            (Same(record.name,"desktop.ini") || Same(record.name,".neoxp-standalone")))
+            out.attributes = (out.attributes & ~128u) | 6u;
         out.tombstone = record.tombstone;
         out.opaque = record.opaque && !record.tombstone;
         out.times[0] = record.created;

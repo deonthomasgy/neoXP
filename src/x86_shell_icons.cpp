@@ -45,7 +45,8 @@ struct Application::ShellIconEnvironment {
         output=p;output_guest=p && p==large?large_guest:p && p==small?small_guest:0;
         if(output_guest)app.Write32(output_guest,*p);
     }
-    void StoreId(U,U) {} // public ExtractIcon[/Ex] does not request resource IDs
+    U ids=0;
+    void StoreId(U i,U value) { if(ids && i<Handles)app.Write32(ids+i*4,value); }
     void StoreIcon(U i,U icon) {
         if(i>=Handles) { valid=false;app.last_error=8;return; }
         output[i]=icon;
@@ -130,6 +131,29 @@ struct Application::ShellIconEnvironment {
 unsigned Application::ShellIconApi(ApiName name,const unsigned *a) {
     if(API_IS(name,"ExtractIconW") || API_IS(name,"InternalExtractIconListA") || API_IS(name,"InternalExtractIconListW"))return Win98ShellIcons::EmptyExport();
     ShellIconEnvironment e(*this);
+    if(API_IS(name,"PrivateExtractIconsW")) {
+        const unsigned count=a[6],capacity=ShellIconEnvironment::Handles;
+        if(!a[0] || (a[4] && (!count || count>capacity || ((a[2]>>16) && (count&1)) ||
+            !virtual_memory.Access(a[4],4*count,true) || (a[5] && !virtual_memory.Access(a[5],4*count,true))))) {
+            last_error=87;
+            return ~0u;
+        }
+        char path[260]={};
+        for(unsigned i=0;i<sizeof path;++i) {
+            unsigned short c=0;
+            if(a[0]>~0u-i*2-1 || !Read(a[0]+i*2,&c,2)) { last_error=87; return ~0u; }
+            if(!c) break;
+            if(i==sizeof path-1) { last_error=206; return ~0u; }
+            path[i]=char(AnsiNarrow(c));
+            if(AnsiWide((unsigned char)path[i])!=c) { last_error=1113; return ~0u; }
+        }
+        unsigned icons[ShellIconEnvironment::Handles]={};
+        e.large=icons;e.large_guest=a[4];e.ids=a[5];e.guest_name=String(path);
+        if(!e.guest_name) { last_error=8; return ~0u; }
+        const unsigned result=Win98ShellIcons::FileExtract(e,"",a[1],a[2],a[3],a[4]?icons:nullptr,count,a[7]);
+        Free(e.guest_name);
+        return result;
+    }
     if(API_IS(name,"ExtractIconA"))return Win98ShellIcons::ExtractIcon(e,a[1],a[2]);
     // Public aliases ExtractIconEx and ExtractIconExA share the original body.
     if(a[1]==~0u || (!a[2] && !a[3]))return Win98ShellIcons::ExtractIconEx(e,a[0],a[1],nullptr,nullptr,a[4]);

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Test the macOS XP profile without a Windows CD or an emulator."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -131,6 +132,13 @@ int main(int argc, char **argv) {
                         '-o', str(test)], check=True)
         subprocess.run([test], check=True)
 
+    def test_xp_shell_classes(self):
+        test = self.work / 'test_xp_shell_classes'
+        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        '-I', str(TOOLS.parent / 'src'), str(TOOLS / 'test_xp_shell_classes.cpp'),
+                        '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
     def test_standalone_launcher_selection(self):
         app = self.home / 'Applications/neoXP.app'
         binary = app / 'Contents/MacOS/neoXP'
@@ -146,6 +154,12 @@ int main(int argc, char **argv) {
         with patch.object(xp_shortcuts, 'launcher') as create:
             xp_shortcuts.install(app, self.root, output)
             create.assert_called_once_with(app, self.root, output, 'Calculator', 'calc.exe')
+        with self.assertRaisesRegex(ValueError, 'Explorer'):
+            xp_shortcuts.install(app, self.root, output, desktop=True)
+        (drive / 'WINDOWS/explorer.exe').touch()
+        with patch.object(xp_shortcuts, 'launcher') as create:
+            xp_shortcuts.install(app, self.root, output, desktop=True)
+            create.assert_called_once_with(app, self.root, output, 'Standalone', 'explorer.exe')
         existing = output / 'neoXP Calculator.app'
         existing.write_text('personal file')
         with self.assertRaises(FileExistsError):

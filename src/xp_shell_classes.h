@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+
+namespace XpShell {
+// GUIDs have three little-endian numeric fields, then eight bytes in
+// string order. Serialize each byte explicitly for the x86 guest layout.
+inline constexpr unsigned ByteOrder[] = {3,2,1,0,5,4,7,6,8,9,10,11,12,13,14,15};
+inline constexpr bool Separator(unsigned i) { return i == 4 || i == 6 || i == 8 || i == 10; }
+
+inline constexpr bool Parse(const char16_t (&text)[39], unsigned (&id)[4])
+{
+    if (text[0] != '{' || text[37] != '}' || text[38]) return false;
+    unsigned words[4] = {};
+    for (unsigned i = 0, j = 1; i < 16; ++i) {
+        if (Separator(i) && text[j++] != '-') return false;
+        unsigned byte = 0;
+        for (unsigned k = 0; k < 2; ++k) {
+            const unsigned c = text[j++];
+            if (c >= '0' && c <= '9') byte = byte * 16 + c - '0';
+            else if ((c | 32) >= 'a' && (c | 32) <= 'f') byte = byte * 16 + (c | 32) - 'a' + 10;
+            else return false;
+        }
+        const unsigned n = ByteOrder[i];
+        words[n / 4] |= byte << (n % 4 * 8);
+    }
+    for (unsigned i = 0; i < 4; ++i) id[i] = words[i];
+    return true;
+}
+
+inline constexpr void Format(const unsigned (&id)[4], char16_t (&text)[39])
+{
+    constexpr char hex[] = "0123456789ABCDEF";
+    text[0] = '{';
+    for (unsigned i = 0, j = 1; i < 16; ++i) {
+        if (Separator(i)) text[j++] = '-';
+        const unsigned n = ByteOrder[i], byte = id[n / 4] >> (n % 4 * 8);
+        text[j++] = hex[(byte >> 4) & 15];
+        text[j++] = hex[byte & 15];
+    }
+    text[37] = '}';
+    text[38] = 0;
+}
+
+struct Class {
+    unsigned id[4] = {};
+    const char *path;
+    constexpr Class(const char16_t (&clsid)[39], const char *server) : path(server)
+    {
+        if (!Parse(clsid, id)) path = nullptr;
+    }
+};
+
+inline constexpr char Shell[] = "C:\\WINDOWS\\system32\\shell32.dll";
+inline constexpr char Browser[] = "C:\\WINDOWS\\system32\\browseui.dll";
+inline constexpr char Web[] = "C:\\WINDOWS\\system32\\shdocvw.dll";
+
+// Address only the local, in-process providers needed by XP Explorer.
+// Unsupported classes remain unregistered on the standalone desktop.
+inline constexpr Class Installed[] = {
+    {u"{ecd4fc4d-521c-11d0-b792-00a0c90312e1}", Browser}, // Shell Rebar BandSite
+    {u"{af604efe-8897-11d1-b944-00a0c90312e1}", Browser}, // Microsoft Common Browser Architecture
+    {u"{603d3801-bd81-11d0-a3a5-00c04fd706ec}", Browser}, // Shared Task Scheduler
+    {u"{75048700-ef1f-11d0-9888-006097deacf9}", Shell}, // ActiveDesktop
+    {u"{a5e46e3a-8849-11d1-9d8c-00c04fc99d61}", Web}, // Microsoft Browser Architecture
+    {u"{42aedc87-2188-41fd-b9a3-0c966feabec1}", Web}, // MruPidlList
+    {u"{603d3800-bd81-11d0-a3a5-00c04fd706ec}", Browser}, // Background Task Scheduler
+    {u"{3f6953f0-5359-47fc-bd99-9f2cb95a62fd}", Shell}, // Personal Start Menu
+    {u"{5b4dae26-b807-11d0-9815-00c04fd91972}", Shell}, // Menu Band
+    {u"{00021401-0000-0000-c000-000000000046}", Shell}, // Shell Link
+    {u"{26fdc864-be88-46e7-9235-032d8ea5162e}", Shell}, // Merged Folder
+    {u"{4657278a-411b-11d2-839a-00c04fd918d0}", Shell}, // Shell Drag and Drop helper
+    {u"{ecd4fc4f-521c-11d0-b792-00a0c90312e1}", Shell}, // Menu Desk Bar
+    {u"{ecd4fc4e-521c-11d0-b792-00a0c90312e1}", Browser}, // Shell Band Site Menu
+    {u"{e13ef4e4-d2f2-11d0-9816-00c04fd91972}", Shell}, // Menu Site
+};
+
+inline constexpr const char *Server(const unsigned (&id)[4])
+{
+    for (const auto &cls : Installed)
+        if (id[0] == cls.id[0] && id[1] == cls.id[1] && id[2] == cls.id[2] && id[3] == cls.id[3])
+            return cls.path;
+    return nullptr;
+}
+}

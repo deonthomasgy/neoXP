@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Exercise XP-only data validation with synthetic inputs, no guest files.
 #include "host_windows_data.h"
+#include "xp_shared_data.h"
 #include <cassert>
 #include <cstdio>
 
 int main()
 {
     using namespace HostWindowsData;
+    const XpNt::SharedClock clock(71, 429496730ull, 0x1122334455667788ull, -240);
+    assert(clock.tick == 71 && clock.multiplier == (1u << 24));
+    assert(clock.interrupts.low == 4 && clock.interrupts.high1 == 1 && clock.interrupts.high2 == 1);
+    assert(clock.system.low == 0x55667788 && clock.system.high1 == 0x11223344);
+    assert(clock.bias.high1 == unsigned((-240 * 600000000ull) >> 32));
+    const XpNt::SharedPage shared(XpNt::version);
+    assert(shared.words[0x26c/4] == 5 && shared.words[0x270/4] == 1);
+    assert(shared.words[0x30/4] == 0x003a0043);
     Win98LocalizedBytes<16384> page{};
     for (unsigned size : {0u, 1u, 12u, 26u, 1024u, 65536u}) {
         Bytes empty(size);

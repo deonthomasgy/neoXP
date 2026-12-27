@@ -55,8 +55,8 @@ bool Application::SetDesktopWallpaper(const char *filename, unsigned sentinel)
     DesktopSetting("TileWallpaper", "1", tile, sizeof tile);
     DesktopSetting("WallpaperStyle", "0", style, sizeof style);
     unsigned mode = unsigned(atoi(tile) | atoi(style)) & 65535;
-    // USER enables stretching only with Plus! and without tiling.
-    if (!s.plus || (mode & 1)) mode &= ~2u;
+    // XP includes wallpaper stretching without the optional 9x Plus! pack.
+    if ((!xp_compatibility && !s.plus) || (mode & 1)) mode &= ~2u;
     unsigned name = Allocate(unsigned(strlen(path)) + 1);
     if (!name) return false;
     Store(name, path, unsigned(strlen(path)) + 1);

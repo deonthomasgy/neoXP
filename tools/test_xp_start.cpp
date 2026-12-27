@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Synthetic Explorer descriptors. No guest executables or assets required.
 #include "xp_start.h"
+#include "xp_shortcut.h"
 #include <cassert>
 #include <cstring>
 #include <initializer_list>
@@ -55,4 +56,54 @@ int main()
     assert(!resolve().icon);
     write(entry + 24, ~0u - 1);
     assert(!resolve().icon);
+
+    // Match shell copies by the entire item list, independently of row
+    // order. The right-hand namespace list must never activate a pin.
+    using namespace XpShortcut;
+    IdList pins[Count]{};
+    const unsigned char pidl[] = {4,0,1,2,5,0,3,4,5,0,0};
+    memcpy(memory + 320,pidl,sizeof pidl);
+    assert(pins[3].Read(320,read));
+    memcpy(memory + 352,pidl,sizeof pidl);
+    write(entry+20,352);
+    assert(!FromItem(entry,pins,read));
+    write(entry+8,0);
+    assert(FromItem(entry,pins,read) == Installed+3);
+    memory[360] ^= 1;
+    assert(!FromItem(entry,pins,read));
+    memory[352] = 1;
+    assert(!FromItem(entry,pins,read));
+    assert(!pins[3].Read(~0u-1,read) && !pins[3].size);
+
+    // A synthetic local Shell Link with an ID list and an ANSI LinkInfo.
+    memset(memory,0,sizeof memory);
+    write(0,76);
+    write(4,0x00021401);
+    write(12,0xc0);
+    write(16,0x46000000);
+    write(20,3);
+    write(76,2);
+    constexpr char path[] = "C:\\Example\\example.exe";
+    constexpr unsigned info = 80, length = 45 + sizeof path + 1, end = info + length;
+    write(info,length);
+    write(info+4,28);
+    write(info+8,1);
+    write(info+12,28);
+    write(info+16,45);
+    write(info+24,length-1);
+    memcpy(memory+info+45,path,sizeof path);
+    assert(LocalTarget(memory,end,path));
+    assert(!LocalTarget(memory,end,"C:\\Example\\other.exe"));
+    for (unsigned n=0; n<end; ++n) assert(!LocalTarget(memory,n,path));
+    write(20,0x23); // command arguments
+    assert(!LocalTarget(memory,end,path));
+    write(20,3);
+    write(info+8,2); // network target
+    assert(!LocalTarget(memory,end,path));
+    write(info+8,1);
+    write(info+16,~0u);
+    assert(!LocalTarget(memory,end,path));
+    write(info+16,45);
+    write(info,~0u);
+    assert(!LocalTarget(memory,end,path));
 }

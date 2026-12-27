@@ -1,0 +1,588 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Standalone XP Explorer uses its own system32 shell and browser controls.
+// The guest still needs a process-local COM service and user environment.
+// This file is included in XpExplorerApi and entered only through the
+// XP-only import table in x86_xp_boot_imports.inc.
+    API_CASE("ShellDDEInit") {
+        // Standalone has no shell DDE clients or external broker.
+        last_error = 120;
+        return 0;
+    }
+    API_CASE("CoInitializeEx")
+    API_CASE("CoUninitialize")
+    API_CASE("OleInitialize")
+    API_CASE("OleUninitialize")
+    API_CASE("CoFreeUnusedLibraries") {
+        if (API_IS(name, "CoFreeUnusedLibraries")) return 0;
+        XpApartment *slot = nullptr;
+        for (auto &entry : xp_explorer_objects.apartments) {
+            if (entry.refs && entry.thread == ThreadId()) { slot = &entry; break; }
+            if (!slot && !entry.refs) slot = &entry;
+        }
+        if (!slot) return 0x8007000e;
+        if (API_IS(name,"CoUninitialize") || API_IS(name,"OleUninitialize")) {
+            if (slot->refs && !--slot->refs) *slot = {};
+            return 0;
+        }
+        const unsigned flags = API_IS(name,"OleInitialize") ? 2 : a[1];
+        if (a[0] || (flags & ~14u)) return 0x80070057;
+        if (slot->refs && (flags & 2) != slot->mode) return 0x80010106;
+        if (!slot->refs) *slot = {ThreadId(), flags & 2, 1};
+        else ++slot->refs;
+        return slot->refs > 1;
+    }
+    API_CASE("RunInstallUninstallStubs")
+        // This profile does not run Active Setup or queued installers.
+        return 0;
+    API_CASE("WinList_Init")
+    API_CASE("WinList_Terminate")
+        // No Internet Explorer out-of-process window broker is present.
+        last_error = 120;
+        return 0;
+    API_CASE("CoRegisterClassObject")
+    API_CASE("CoRevokeClassObject")
+    API_CASE("XPCreateLocalClass") {
+        auto &classes = xp_explorer_objects.factories;
+        auto &next = xp_explorer_objects.next_cookie;
+        unsigned id[4] = {};
+        auto method = [&](unsigned object, unsigned n) {
+            const unsigned table = object ? Read32(object) : 0;
+            return table && table < ~0u - 4*n ? Read32(table + n*4) : 0u;
+        };
+        if (API_IS(name, "CoRevokeClassObject")) {
+            for (auto &f : classes) {
+                if (!f.cookie || f.cookie != a[0]) continue;
+                const unsigned object = f.object, release = method(object,2);
+                f = {};
+                if (release) Call(release, &object, 1);
+                return 0;
+            }
+            return 0x80070057;
+        }
+        if (!Read(a[0],id,sizeof id) || !a[4] || !virtual_memory.Access(a[4],4,true)) return 0x80070057;
+        Write32(a[4],0);
+        if (API_IS(name,"CoRegisterClassObject")) {
+            const unsigned retain = method(a[1],1);
+            if (!retain || !a[2]) return 0x80070057;
+            for (auto &f : classes) if (!f.cookie) {
+                if (!next) return 0x8007000e;
+                f = {{id[0],id[1],id[2],id[3]}, a[1],a[2],next++};
+                Call(retain, a+1, 1);
+                Write32(a[4],f.cookie);
+                return 0;
+            }
+            return 0x8007000e;
+        }
+        for (auto &f : classes) {
+            if (!f.cookie || !(f.context&a[2]) || memcmp(f.id,id,sizeof id)) continue;
+            const unsigned create = method(f.object,3);
+            if (!create) return 0x80004002;
+            const unsigned args[16] = {f.object,a[1],a[3],a[4]};
+            return Call(create,args,4);
+        }
+        if (const auto *path = (a[2] & 1) ? XpShell::Server(id) : nullptr) {
+            const unsigned mem = Allocate(64);
+            if (!mem) return 0x8007000e;
+            Store(mem,path,strlen(path)+1);
+            const unsigned load[16] = {mem};
+            unsigned module = FindModule(path);
+            if (module == Missing && Api("LoadLibraryA",load)) module = FindModule(path);
+            const auto get = ModuleProcedure(module,"DllGetClassObject",0);
+            if (!get) { Free(mem); return 0x80040154; }
+            const unsigned factoryID[] = {1,0,0xc0,0x46000000};
+            Store(mem,factoryID,16);
+            Write32(mem+16,0);
+            const unsigned getArgs[] = {a[0],mem,mem+16};
+            unsigned status = Call(get,getArgs,3);
+            const unsigned factory = Read32(mem+16);
+            Free(mem);
+            if (status || !factory) return status ? status : 0x80040154;
+            const unsigned create = method(factory,3), release = method(factory,2);
+            const unsigned makeArgs[] = {factory,a[1],a[3],a[4]};
+            status = create ? Call(create,makeArgs,4) : 0x80004002;
+            if (release) Call(release,&factory,1);
+            return status;
+        }
+        return 0x80040154;
+    }
+    API_CASE("RtlNtStatusToDosError") return Api("K32_RtlNtStatusToDosError",a);
+
+    API_CASE("IsUserAnAdmin") return 0; // No administrative token in the guest session.
+    API_CASE("GetUserProfileDirectoryW")
+    API_CASE("GetProfilesDirectoryW")
+    API_CASE("GetDefaultUserProfileDirectoryW")
+    API_CASE("GetAllUsersProfileDirectoryW") {
+        const bool user = API_IS(name, "GetUserProfileDirectoryW");
+        const unsigned out = a[user ? 1 : 0], size = a[user ? 2 : 1];
+        const char16_t *path = user ? u"C:\\Documents and Settings\\Administrator" :
+            API_IS(name,"GetDefaultUserProfileDirectoryW") ? u"C:\\Documents and Settings\\Default User" :
+            API_IS(name,"GetAllUsersProfileDirectoryW") ? u"C:\\Documents and Settings\\All Users" :
+            u"C:\\Documents and Settings";
+        if (!size || !virtual_memory.Access(size,4,true)) { last_error = 87; return 0; }
+        const unsigned capacity = Read32(size);
+        unsigned count = 1;
+        while (path[count-1]) ++count;
+        Write32(size,count);
+        if (!out || capacity < count) { last_error = 122; return 0; }
+        if (!Store(out,path,2*count)) { last_error = 87; return 0; }
+        return 1;
+    }
+    API_CASE("GetSystemDefaultUILanguage") return Api("GetSystemDefaultLangID",a);
+    API_CASE("PrivateExtractIconsW") return ShellIconApi(name,a);
+    API_CASE("CoTaskMemAlloc")
+    API_CASE("CoTaskMemRealloc")
+    API_CASE("CoTaskMemFree") {
+        const bool realloc = API_IS(name,"CoTaskMemRealloc");
+        const bool free = API_IS(name,"CoTaskMemFree");
+        unsigned op[16] = {Api("GetProcessHeap",a),0,a[0],realloc ? a[1] : 0};
+        if (free || (realloc && a[0] && !a[1])) {
+            if (a[0]) Api("HeapFree",op);
+            return 0;
+        }
+        if (realloc && a[0]) return Api("HeapReAlloc",op);
+        if (realloc) op[2] = a[1];
+        return Api("HeapAlloc",op);
+    }
+    API_CASE("CreateBindCtx") {
+        if (a[0] || !a[1] || !virtual_memory.Access(a[1],4,true)) return 0x80070057;
+        Write32(a[1],0);
+        struct Slot { const char *name; unsigned count; };
+        constexpr Slot slots[] = {
+            {"BindQueryInterface",3}, {"BindAddRef",1}, {"BindRelease",1},
+            {"BindRegisterBound",2}, {"BindRevokeBound",2}, {"BindReleaseBound",1},
+            {"BindSetOptions",2}, {"BindGetOptions",2}, {"BindGetROT",2},
+            {"BindRegisterParam",3}, {"BindGetParam",3}, {"BindEnumParams",2}, {"BindRevokeParam",2}
+        };
+        unsigned init[26] = {};
+        const unsigned p = Allocate(sizeof init);
+        if (!p) return 0x8007000e;
+        init[0] = p+8; init[1] = 1;
+        for (unsigned i=0; i<13; ++i) {
+            const unsigned prev=FindImport("NEOXP.EXPLORER",slots[i].name);
+            init[2+i] = prev ? GateBase+16*(prev-1) : NewImport("NEOXP.EXPLORER",slots[i].name,slots[i].count);
+            if (!init[2+i]) { Free(p); return 0x8007000e; }
+        }
+        init[15]=32; init[17]=2; init[20]=0x15; init[21]=0x409;
+        Store(p,init,sizeof init);
+        Write32(a[1],p);
+        return 0;
+    }
+    API_CASE("BindQueryInterface")
+    API_CASE("BindAddRef")
+    API_CASE("BindRelease")
+    API_CASE("BindRegisterBound")
+    API_CASE("BindRevokeBound")
+    API_CASE("BindReleaseBound")
+    API_CASE("BindSetOptions")
+    API_CASE("BindGetOptions")
+    API_CASE("BindGetROT")
+    API_CASE("BindRegisterParam")
+    API_CASE("BindGetParam")
+    API_CASE("BindEnumParams")
+    API_CASE("BindRevokeParam") {
+        const unsigned p=a[0];
+        if(!p||!virtual_memory.Access(p,104,true)||Read32(p)!=p+8)return 0x80070057;
+        unsigned refs=Read32(p+4);
+        if(API_IS(name,"BindQueryInterface")) {
+            unsigned id[4]={};
+            if(!a[2]||!virtual_memory.Access(a[2],4,true)||!Read(a[1],id,sizeof id)) return 0x80070057;
+            Write32(a[2],0);
+            if((id[0] && id[0]!=0xe)||id[1]||id[2]!=0xc0||id[3]!=0x46000000) return 0x80004002;
+            Write32(p+4,refs+1); Write32(a[2],p);
+            return 0;
+        }
+        if(API_IS(name,"BindAddRef")) { Write32(p+4,++refs); return refs; }
+        if(API_IS(name,"BindRelease")) {
+            if(refs && !--refs) { Free(p); return 0; }
+            Write32(p+4,refs);
+            return refs;
+        }
+        if(API_IS(name,"BindSetOptions") || API_IS(name,"BindGetOptions")) {
+            const unsigned size=a[1]? Read32(a[1]):0;
+            if(size<16 || size>32) return 0x80070057;
+            const bool set=API_IS(name,"BindSetOptions");
+            unsigned temp[8]={};
+            if(!Read(set?a[1]:p+60,temp,size))return 0x80070057;
+            temp[0]=set?32:size;
+            return Store(set?p+60:a[1],temp,size)?0:0x80070057;
+        }
+        if(API_IS(name,"BindGetParam")) { if(a[2])Write32(a[2],0); return 0x80004005; }
+        if(API_IS(name,"BindRevokeParam")||API_IS(name,"BindRevokeBound")) return 0x800401e5;
+        if(API_IS(name,"BindReleaseBound")) return 0;
+        return 0x80004001;
+    }
+    API_CASE("OleGetClipboard")
+        if (!a[0] || !virtual_memory.Access(a[0],4,true)) return 0x80070057;
+        Write32(a[0],0);
+        return 0x800401d0; // CLIPBRD_E_CANT_OPEN
+    API_CASE("OleIsCurrentClipboard")
+        return 1; // S_FALSE, no guest IDataObject owns the clipboard
+    API_CASE("OleSetClipboard")
+    API_CASE("OleFlushClipboard")
+        // No OLE broker. Plain Win32 clipboard operations are independent
+        // and must not be cleared by a failed OLE data transfer.
+        return 0x800401d0;
+    API_CASE("RegisterDragDrop")
+        // No OLE data transfer service in this standalone host.
+        return User::IsWindow(a[0]) ? 0x80004001 : 0x80040102;
+    API_CASE("RevokeDragDrop")
+        return User::IsWindow(a[0]) ? 0x80040100 : 0x80040102;
+    API_CASE("GetTaskmanWindow") return User::IsWindow(shell_state.taskman)?shell_state.taskman:0;
+    API_CASE("SetTaskmanWindow") {
+        if(a[0]&&!User::IsWindow(a[0])){last_error=1400;return 0;}
+        shell_state.taskman=a[0];
+        return 1;
+    }
+    API_CASE("SetShellWindowEx") {
+        const unsigned result = SetShellWindow(a[0]);
+        if (!result || !a[0]) return result;
+        const unsigned view = User::FindWindowEx(a[0], 0, "SHELLDLL_DefView", nullptr);
+        const unsigned list = view ? User::FindWindowEx(view, 0, "SysListView32", nullptr) : 0;
+        Gdi::RECT bounds = {};
+        if (!list || User::WindowThread(list) != ThreadId() || !User::GetClientRect(list, &bounds) ||
+            bounds.right <= 0 || bounds.bottom <= 0) return result;
+        // The XP shell sizes the list for the work area but places one
+        // item against the full screen. Restore the default left column
+        // only when a label would fall underneath the taskbar.
+        const unsigned scratch = Allocate(16);
+        if (!scratch) return result;
+        const unsigned count = Send(list, 0x1004, 0, 0);
+        const int spacing = int(Send(list, 0x1033, 0, 0) >> 16); // LVM_GETITEMSPACING
+        for (unsigned i = 0; i < count && i < 1024; ++i) {
+            Gdi::RECT item = {};
+            Write32(scratch, 0);
+            if (Send(list, 0x100e, i, scratch) && Read(scratch, &item, sizeof item) &&
+                (item.bottom > bounds.bottom || item.top + spacing > bounds.bottom)) {
+                Send(list, 0x1016, 1, 0); // LVM_ARRANGE, LVA_ALIGNLEFT
+                break;
+            }
+        }
+        Free(scratch);
+        return result;
+    }
+    API_CASE("RegisterShellHookWindow") {
+        if(!User::IsWindow(a[0])){last_error=1400;return 0;}
+        return RegisterShell(a[0],a[0]==shell_state.taskman?3:a[0]==ShellWindow()?2:1)!=0;
+    }
+    API_CASE("DeregisterShellHookWindow") return RegisterShell(a[0],0)!=0;
+
+    API_CASE("CoGetMalloc") {
+        if (a[0] != 1 || !a[1] || !virtual_memory.Access(a[1],4,true)) return 0x80070057;
+        Write32(a[1],0);
+        auto slot=[&](const char *name,unsigned count) {
+            const unsigned prev=FindImport("NEOXP.EXPLORER",name);
+            return prev ? GateBase+16*(prev-1) : NewImport("NEOXP.EXPLORER",name,count);
+        };
+        const unsigned p=Allocate(44);
+        if (!p) return 0x8007000e;
+        const unsigned table[11]={p+8,1,slot("MallocQuery",3),slot("MallocRetain",1),slot("MallocRelease",1),
+            slot("MallocAlloc",2),slot("MallocRealloc",3),slot("MallocFree",2),slot("MallocSize",2),
+            slot("MallocDidAlloc",2),slot("MallocMinimize",1)};
+        Store(p,table,sizeof table);
+        Write32(a[1],p);
+        return 0;
+    }
+    API_CASE("MallocQuery")
+    API_CASE("MallocRetain")
+    API_CASE("MallocRelease") {
+        const unsigned p=a[0];
+        if(!p||!virtual_memory.Access(p,44,true)||Read32(p)!=p+8)return 0x80070057;
+        unsigned refs=Read32(p+4);
+        if(API_IS(name,"MallocQuery")) {
+            unsigned id[4]={};
+            if(!a[2]||!virtual_memory.Access(a[2],4,true)||!Read(a[1],id,sizeof id))return 0x80070057;
+            Write32(a[2],0);
+            if((id[0]&&id[0]!=2)||id[1]||id[2]!=0xc0||id[3]!=0x46000000)return 0x80004002;
+            Write32(p+4,refs+1);Write32(a[2],p);
+            return 0;
+        }
+        if(API_IS(name,"MallocRetain")) { Write32(p+4,++refs); return refs; }
+        if(refs && !--refs){Free(p);return 0;}
+        Write32(p+4,refs);return refs;
+    }
+    API_CASE("MallocAlloc") return XpExplorerApi("CoTaskMemAlloc",a+1);
+    API_CASE("MallocRealloc") return XpExplorerApi("CoTaskMemRealloc",a+1);
+    API_CASE("MallocFree") return XpExplorerApi("CoTaskMemFree",a+1);
+    API_CASE("MallocSize")
+    API_CASE("MallocDidAlloc") {
+        if (!a[1]) return ~0u;
+        const unsigned heap[16]={Api("GetProcessHeap",a),0,a[1]};
+        return Api(API_IS(name,"MallocSize")?"HeapSize":"HeapValidate",heap);
+    }
+    API_CASE("MallocMinimize") return 0;
+
+    API_CASE("StringFromGUID2") {
+        unsigned id[4] = {};
+        char16_t text[39] = {};
+        if (!a[0] || !a[1] || int(a[2]) < 39 || !virtual_memory.Access(a[0], sizeof id, false) ||
+            !virtual_memory.Access(a[1], sizeof text, true) || !Read(a[0], id, sizeof id)) return 0;
+        XpShell::Format(id, text);
+        return Store(a[1], text, sizeof text) ? 39 : 0;
+    }
+    API_CASE("GetClassFile") {
+        // The XP shell's initial scan classifies local Start menu links.
+        // Only the installed Shell Link class is available in this host.
+        constexpr unsigned invalid = 0x800401e6, cannotOpen = 0x800401ea;
+        if (!a[0] || !a[1] || !virtual_memory.Access(a[1],16,true)) return 0x80070057;
+        char path[260]{};
+        for (unsigned i=0; i<sizeof path; ++i) {
+            unsigned short ch = 0;
+            if (a[0] > ~0u-2*i-1 || !virtual_memory.Access(a[0]+2*i,2,false) ||
+                !Read(a[0]+2*i,&ch,2)) return 0x80070057;
+            if (!ch) {
+                if (i <= 4 || strcasecmp(path+i-4,".lnk")) return invalid;
+                unsigned node = 0;
+                char absolute[260];
+                if (files.FullPath(path,absolute) || files.store.Lookup(absolute,node)) return cannotOpen;
+                constexpr unsigned id[4] = {0x00021401,0,0xc0,0x46000000};
+                return Store(a[1],id,sizeof id) ? 0 : 0x80070057;
+            }
+            path[i] = AnsiNarrow(ch);
+            if (AnsiWide(static_cast<unsigned char>(path[i])) != ch) return cannotOpen;
+        }
+        return cannotOpen;
+    }
+    API_CASE("CLSIDFromString")
+    API_CASE("IIDFromString") {
+        unsigned id[4] = {};
+        if (!a[1] || !virtual_memory.Access(a[1], sizeof id, true)) return 0x80070057;
+        if (a[0]) {
+            char16_t text[39] = {};
+            if (!virtual_memory.Access(a[0], sizeof text, false) ||
+                !Read(a[0], text, sizeof text) || !XpShell::Parse(text, id)) return 0x800401f3;
+        }
+        return Store(a[1], id, sizeof id) ? 0 : 0x80070057;
+    }
+    API_CASE("VariantInit")
+    API_CASE("VariantClear") {
+        if(!a[0]||!virtual_memory.Access(a[0],16,true))return 0x80070057;
+        if(API_IS(name,"VariantClear")) {
+            const unsigned vt=Read32(a[0])&0xffff, data=Read32(a[0]+8);
+            if(!(vt&0x4000)) {
+                if(vt&0x2000) {
+                    if(vt!=0x2011)return 0x80004001;
+                    const unsigned args[16]={data};
+                    const unsigned status=XpExplorerApi("SafeArrayDestroy",args);
+                    if(status)return status;
+                }
+                if(vt==8 && data) { unsigned str[16]={data}; XpExplorerApi("SysFreeString",str); }
+                if((vt==9||vt==13)&&data) {
+                    const unsigned table=Read32(data), release=table?Read32(table+8):0;
+                    if(release) Call(release,&data,1);
+                }
+            }
+        }
+        const unsigned empty[4]={};
+        return Store(a[0],empty,16)?0:0x80070057;
+    }
+    API_CASE("SysAllocString")
+    API_CASE("SysAllocStringLen") {
+        unsigned n=0;
+        if(API_IS(name,"SysAllocString")) {
+            if(!a[0])return 0;
+            for(;;++n) {
+                unsigned short ch=0;
+                if(n>=0x80000 || a[0]>~0u-2*n-1 || !Read(a[0]+n*2,&ch,2))return 0;
+                if(!ch)break;
+            }
+        } else n=a[1];
+        if(n>0x80000)return 0;
+        const unsigned p=Allocate(2*n+6);
+        if(!p)return 0;
+        Write32(p,2*n);
+        for(unsigned i=0;i<=n;++i){
+            unsigned short ch=0;
+            if((a[0]&&i<n&&(a[0]>~0u-i*2-1||!Read(a[0]+2*i,&ch,2)))||!Store(p+4+2*i,&ch,2)){
+                Free(p);return 0;
+            }
+        }
+        return p+4;
+    }
+    API_CASE("SysFreeString") { if(a[0]>=4)Free(a[0]-4); return 0; }
+    API_CASE("SysStringLen")
+    API_CASE("SysStringByteLen") return a[0]>=4?Read32(a[0]-4)/(API_IS(name,"SysStringLen")?2:1):0;
+    API_CASE("SafeArrayCreateVector") {
+        // XP Explorer uses native one-dimensional VT_UI1 arrays for PIDLs.
+        if(a[0]!=17 || a[2]>1024*1024)return 0;
+        const unsigned p=Allocate(28+a[2]);if(!p)return 0;
+        const unsigned desc[7]={17,0x00800001,1,0,p+28,a[2],a[1]};
+        Store(p,desc,28);
+        const unsigned char zero[128]={};
+        for(unsigned i=0;i<a[2];i+=128)Store(p+28+i,zero,a[2]-i<128?a[2]-i:128);
+        return p+4;
+    }
+    API_CASE("SafeArrayDestroy")
+    API_CASE("SafeArrayGetDim")
+    API_CASE("SafeArrayGetElemsize")
+    API_CASE("SafeArrayGetUBound")
+    API_CASE("SafeArrayGetLBound")
+    API_CASE("SafeArrayLock")
+    API_CASE("SafeArrayUnlock")
+    API_CASE("SafeArrayAccessData")
+    API_CASE("SafeArrayUnaccessData") {
+        const unsigned p=a[0];
+        if(!p&&API_IS(name,"SafeArrayDestroy"))return 0;
+        if(p<4||!virtual_memory.Access(p-4,28,true)||Read32(p-4)!=17||Read32(p+12)!=p+24)return 0x80070057;
+        const unsigned locks=Read32(p+8);
+        if(API_IS(name,"SafeArrayDestroy")) {
+            if(locks)return 0x8002000d;
+            Free(p-4);return 0;
+        }
+        if(API_IS(name,"SafeArrayGetDim")||API_IS(name,"SafeArrayGetElemsize"))return 1;
+        if(API_IS(name,"SafeArrayGetUBound")||API_IS(name,"SafeArrayGetLBound")) {
+            if(!a[2]||!virtual_memory.Access(a[2],4,true))return 0x80070057;
+            if(a[1]!=1)return 0x8002000b;
+            Write32(a[2],Read32(p+20)+(API_IS(name,"SafeArrayGetUBound")?Read32(p+16)-1:0));
+            return 0;
+        }
+        if(API_IS(name,"SafeArrayUnlock")||API_IS(name,"SafeArrayUnaccessData")) {
+            if(!locks)return 0x8000ffff;
+            Write32(p+8,locks-1);
+        } else {
+            if(locks>=0xffff)return 0x8000ffff;
+            if(API_IS(name,"SafeArrayAccessData")) {
+                if(!a[1]||!virtual_memory.Access(a[1],4,true))return 0x80070057;
+                Write32(a[1],p+24);
+            }
+            Write32(p+8,locks+1);
+        }
+        return 0;
+    }
+    API_CASE("WNetGetConnectionW") {
+        // The offline machine has no mapped network drives.
+        last_error=2250;
+        return 2250;
+    }
+    API_CASE("CoInitialize") {
+        const unsigned sta[16]={a[0],2};
+        return XpExplorerApi("CoInitializeEx",sta);
+    }
+    API_CASE("GlobalAddAtomW")
+    API_CASE("GlobalFindAtomW") {
+        const bool add = API_IS(name, "GlobalAddAtomW");
+        if (a[0] <= 0xffff) return GlobalAtomSearch(a[0], add);
+        char atom[256];
+        for (unsigned i = 0; i < sizeof atom; ++i) {
+            unsigned short ch = 0;
+            if (a[0] > ~0u - 2*i - 1 || !virtual_memory.Access(a[0]+2*i,2,false) || !Read(a[0]+2*i,&ch,2)) {
+                last_error = 87;
+                return 0;
+            }
+            if (!ch) {
+                atom[i] = 0;
+                const unsigned text = String(atom);
+                if (!text) { last_error = 8; return 0; }
+                const unsigned result = GlobalAtomSearch(text, add);
+                Free(text);
+                return result;
+            }
+            atom[i] = char(AnsiNarrow(ch));
+            if (AnsiWide(static_cast<unsigned char>(atom[i])) != ch) { last_error = 1113; return 0; }
+        }
+        last_error = 87;
+        return 0;
+    }
+    API_CASE("GetDriveTypeW") {
+        if (!a[0]) return VolumeInformationApi("GetDriveTypeA",a);
+        const unsigned path = Allocate(260);
+        if (!path) { last_error=8; return 0; }
+        const unsigned args[16] = {0,0,a[0],~0u,path,260};
+        const unsigned drive[16] = {path};
+        const unsigned result = Api("WideCharToMultiByte",args) ? VolumeInformationApi("GetDriveTypeA",drive) : 0;
+        Free(path);
+        return result;
+    }
+    API_CASE("CreateFontIndirectW") {
+        unsigned result = 0;
+        if (!XpUnicodeApi(name,a,result) || result) return result;
+        // The standalone host can lack the legacy TrueType driver.
+        // XP aborts construction of both Start panes if its arrow font
+        // has no metrics. Fall back only for a missing Marlett face.
+        unsigned char font[60]={};
+        char16_t face[8]={};
+        if (!a[0] || a[0]>~0u-44 || !Read(a[0],font,28) || !Read(a[0]+28,face,sizeof face) ||
+            memcmp(face,u"Marlett",sizeof face))return 0;
+        memcpy(font+28,"MS Sans Serif",14);
+        font[23]=1;
+        const unsigned p=Allocate(sizeof font);
+        if (!p)return 0;
+        if (Store(p,font,sizeof font)) result=FontCreateApi("CreateFontIndirectA",&p);
+        Free(p);
+        return result;
+    }
+    API_CASE("FindFirstFileExW") {
+        if (a[1] || a[3] || a[4] || a[5]) { last_error = 87; return ~0u; }
+        const unsigned args[16] = {a[0],a[2]};
+        unsigned result = 0;
+        return XpUnicodeApi("FindFirstFileW",args,result) ? result : ~0u;
+    }
+    API_CASE("MaskBlt") {
+        // COMCTL32 uses MAKEROP4(DSTCOPY, SRCCOPY) for image lists.
+        // Copy only zero-bit horizontal spans. White mask pixels retain
+        // the desktop or list background and native BitBlt clips the span.
+        if (a[11] != 0xccaa0000u) { last_error = 120; return 0; }
+        unsigned bitmap[6] = {};
+        const unsigned x = a[9], y = a[10], w = a[3], h = a[4];
+        if (!w || !h || !Gdi::BitmapInfo(a[8],bitmap) || bitmap[4] != 0x10001 ||
+            !bitmap[3] || bitmap[3] > 65536 || bitmap[1] > 8*bitmap[3] ||
+            bitmap[2] > 1048576/bitmap[3] || w > bitmap[1] || x > bitmap[1]-w ||
+            h > bitmap[2] || y > bitmap[2]-h || w > 4096 || h > 4096 ||
+            int(a[1]) > 0x7fffffff-int(w) || int(a[2]) > 0x7fffffff-int(h) ||
+            int(a[6]) > 0x7fffffff-int(w) || int(a[7]) > 0x7fffffff-int(h)) {
+            last_error=87;
+            return 0;
+        }
+        const unsigned bytes = bitmap[3]*(y+h);
+        const unsigned buffer = Allocate(bytes);
+        if (!buffer) { last_error=8; return 0; }
+        const unsigned get[16] = {a[8],bytes,buffer};
+        bool ok = Api("GetBitmapBits",get) == bytes;
+        unsigned char row[513];
+        const unsigned offset=x/8, n=((x&7)+w+7)/8;
+        for (unsigned j=0; ok && j<h; ++j) {
+            if (!Read(buffer + bitmap[3]*(y+j) + offset,row,n)) { ok=false; break; }
+            unsigned first=0;
+            for (unsigned i=0;i<=w;++i) {
+                const unsigned bit=(x&7)+i;
+                if (i<w && !(row[bit/8] & (0x80 >> (bit&7)))) continue;
+                if (i>first && !Gdi::BitBlt(a[0],int(a[1])+int(first),int(a[2])+int(j),int(i-first),1,
+                                           a[5],int(a[6])+int(first),int(a[7])+int(j),0xcc0020)) {
+                    ok=false; break;
+                }
+                first=i+1;
+            }
+        }
+        Free(buffer);
+        if (ok) User::DrawingChanged(a[0]);
+        return ok;
+    }
+    API_CASE("DefWindowProcW") {
+        // NF_QUERY selects LVN_GETDISPINFOW and other wide notifications.
+        // XP's shell and menu hosts do not fill the ANSI structures.
+        if (a[1] == 0x55 && a[3] == 3) return 2; // NFR_UNICODE
+        return Api("DefWindowProcA", a);
+    }
+    API_CASE("ReleaseStgMedium") {
+        unsigned medium[3] = {};
+        if (!a[0] || !virtual_memory.Access(a[0], sizeof medium, false) ||
+            !Read(a[0], medium, sizeof medium)) return 0;
+        // A non-null pUnkForRelease owns the data. Otherwise each medium
+        // uses its own release convention, including the HGLOBAL CIDA
+        // supplied by the shell folder's data object.
+        unsigned owner = medium[2];
+        if (!owner && medium[1]) {
+            switch (medium[0]) {
+            case 0: break;
+            case 1: Api("GlobalFree", medium + 1); break;
+            case 4: case 8: owner = medium[1]; break; // IStream or IStorage
+            case 16: Api("DeleteObject", medium + 1); break;
+            default: last_error = 120; break;
+            }
+        }
+        if (owner && virtual_memory.Access(owner, 4, false)) {
+            const unsigned table = Read32(owner);
+            if (table <= ~0u - 12 && virtual_memory.Access(table, 12, false))
+                if (const unsigned release = Read32(table + 8)) Call(release, &owner, 1);
+        }
+        return 0;
+    }

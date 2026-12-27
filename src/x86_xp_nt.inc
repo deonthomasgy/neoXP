@@ -66,6 +66,7 @@ unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ord
         {"SECUR32.DLL", "GetUserNameExW", 3},
     };
     static constexpr Entry entries[] = {
+        {"ADVAPI32.DLL", "RegOpenCurrentUser", 2},
         {"WINSPOOL.DRV","OpenPrinterW",3}, {"WINSPOOL.DRV","ClosePrinter",1},
         {"WINSPOOL.DRV","GetPrinterDriverW",6}, {"COMCTL32.DLL","CreateStatusWindowW",4},
         {"SHELL32.DLL","ShellAboutW",4}, {"SHELL32.DLL","DragFinish",1},
@@ -214,6 +215,12 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
     }
     API_CASE("ThemeGetSystemMetrics") return Api("GetSystemMetrics",a);
     API_CASE("GetUserNameExW") last_error=120;return 0;
+    API_CASE("RegOpenCurrentUser") {
+        // The guest has one local profile. Open its existing HKCU with the
+        // supplied access mask and validate the caller's output as usual.
+        const unsigned open[16] = {0x80000001u, 0, 0, a[0], a[1]};
+        return Api("RegOpenKeyExA", open);
+    }
     API_CASE("OpenPrinterW") API_CASE("ClosePrinter") API_CASE("GetPrinterDriverW")
     API_CASE("DragFinish")
     API_CASE("DragQueryFileW") API_CASE("ChooseFontW") API_CASE("PageSetupDlgW")
