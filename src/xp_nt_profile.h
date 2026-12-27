@@ -19,6 +19,7 @@ inline char computer_name[256] = {};
 // hive, opaque installer records, keys or unrelated user data.
 struct Profile {
     Version version;
+    bool display = false;
     struct Entry {
         char path[96]; // also owns the selected Hardware Profiles\#### path
         const char *name;

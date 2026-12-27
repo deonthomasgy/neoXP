@@ -710,6 +710,13 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
         *address = Same(dll,"MSVCRT.DLL") ? app.XpCrtImport(dll,name,ordinal) : app.XpNtImport(dll,name,ordinal);
         if (*address) return true;
     }
+    if (xp_compatibility && XpDisplay::available && !app.Arm64Process() &&
+        Same(app.modules[0].path,XpCompat::Rundll) &&
+        (Same(importer,XpDisplay::panel) ||
+         (Same(importer,XpDisplay::theme) && app.FindModule(XpDisplay::panel) != Missing))) {
+        *address = app.XpNtImport(dll,name,ordinal);
+        if (*address) return true;
+    }
     if (xp_compatibility && !app.Arm64Process() && XpCompat::Launcher(app.modules[0].path) &&
         (Same(importer, "C:\\WINDOWS\\system32\\sysdm.cpl") ||
          (Same(importer, "C:\\WINDOWS\\system32\\netid.dll") &&

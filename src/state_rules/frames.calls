@@ -318,6 +318,7 @@ transient  X86::Application::HalDrawPrimitives2 sites=1  # DDRAW RVA 1B178..1B1F
 transient  X86::Application::ServeHostDesktopIcons sites=1  # original ImageList_GetIcon while refreshing the host's desktop mask; no save inside the temporary snapshot
 
 transient  X86::Application::XpUnicodeApi sites=1  # XP file dialogs own private converted buffers until the guest picker returns
+transient  X86::Application::XpNtApi sites=16  # The XP display property sheet holds temporary page arrays and COM references across guest callbacks
 transient  X86::Application::XpExplorerApi sites=17  # XP shell settings, version, icon, search and COM adapters complete calls before writing results
 transient  X86::Application::XpExplorerApi::lambda::call sites=1  # A shell menu operation owns live guest interface pointers
 resumable  X86::Application::ButtonProcedure sites=6  # BM_CLICK and the space key each record the final notification and clear the tail on return

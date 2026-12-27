@@ -101,4 +101,13 @@ int main()
         assert(PanelCommand(launcher,(std::string(verb)+part).c_str()).empty());
     assert(PanelCommand("other.exe","rundll32 shell32.dll,Control_RunDLL sysdm.cpl").empty());
     assert(PanelCommand(launcher,nullptr).empty());
+    XpDisplay::available = true;
+    assert(PanelCommand(XpCompat::Rundll,"rundll32 shell32.dll,Control_RunDLL desk.cpl") ==
+           std::string(verb) + R"(C:\WINDOWS\system32\desk.cpl)");
+    assert(PanelCommand(XpCompat::Rundll,R"(rundll32 shell32.dll,Control_RunDLL "C:\WINDOWS\SYSTEM\DESK.CPL",,4)") ==
+           R"(rundll32 shell32.dll,Control_RunDLL "C:\WINDOWS\system32\DESK.CPL",,4)");
+    for (const char *part : {"desk.cplX","desk.cpl.exe","other.cpl","\"desk.cpl",
+                             "C:\\tools\\desk.cpl","C:\\WINDOWS\\system32\\desk.cpl"})
+        assert(PanelCommand(launcher,(std::string(verb)+part).c_str()).empty());
+    XpDisplay::available = false;
 }

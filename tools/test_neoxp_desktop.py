@@ -88,18 +88,23 @@ def exercise(root, support, host):
         # Start the test at Bliss regardless of the owner's current wallpaper.
         import_xp.compatibility_registry(support, machine / 'C')
         pictures = machine / 'C/WINDOWS/Web/Wallpaper'
-        before, changed, restart = [machine / (name + '.ppm') for name in ('before', 'changed', 'restart')]
+        before, cancelled, changed, restart = [
+            machine / (name + '.ppm') for name in ('before', 'cancelled', 'changed', 'restart')]
         steps = [
             '0:wait=Shell_TrayWnd', f'3:shot={before}',
             '3.5:rclick=36,94', '4:click=89,207', '4.1:wait=#32770|System Properties',
             '4.8:tops=2', '5:click=175,45@#32770|System Properties', '6:tops=2',
             '6.5:key=1b', '7.5:rclick=262,250', '8:click=310,415',
             '8.1:wait=#32770|Display Properties',
-            # Background tab, Autumn.jpg, OK, confirm Active Desktop.
-            '9:click=63,337@#32770|Display Properties',
-            '10:button=OK',
-            '10.1:wait=#32770|Internet Explorer', '10.6:key=0d',
-            '11:move=780,540', f'15:shot={changed}', '16:menu=quit',
+            # The XP sheet starts at Background. Cancel a real selection
+            # and reopen the sheet before applying the installed JPEG.
+            '9:click=63,340@#32770|Display Properties', '10:button=Cancel',
+            '10.5:move=780,540', f'11.5:shot={cancelled}',
+            '12:rclick=262,250', '12.5:click=310,415',
+            '12.6:wait=#32770|Display Properties',
+            '13.5:click=63,340@#32770|Display Properties', '14.5:button=OK',
+            '14.6:wait=#32770|Internet Explorer', '15.1:key=0d',
+            '15.5:move=780,540', f'19:shot={changed}', '20:menu=quit',
         ]
         log = run_desktop(host, machine, steps)
         for applet in ('sysdm.cpl', 'desk.cpl'):
@@ -108,6 +113,11 @@ def exercise(root, support, host):
         if (r'dll mapped c:\windows\system32\sysdm.cpl ' not in log.lower()
                 or r'win16 hosted library c:\windows\system\sysdm.cpl' in log.lower()):
             raise AssertionError('The XP System Properties control panel was not loaded')
+        for name in ('desk.cpl', 'themeui.dll'):
+            if 'dll mapped c:\\windows\\system32\\' + name + ' ' not in log.lower():
+                raise AssertionError(f'XP Display Properties did not load {name}')
+        if 'EXCEPTION c0000005' in log:
+            raise AssertionError('A guest page fault occurred in the desktop test')
         for text in ('Microsoft Windows XP', 'Professional', 'Version 2002', 'Service Pack 3',
                      '&Device Manager', 'Hardware &Profiles'):
             if 'title=' + text not in log:
@@ -115,6 +125,7 @@ def exercise(root, support, host):
         if '0 bytes of RAM' in log or 'Unknown Intel P6 processor' in log:
             raise AssertionError('System Properties could not read the guest hardware')
         check_wallpaper(before, pictures / 'Bliss.bmp')
+        check_wallpaper(cancelled, pictures / 'Bliss.bmp')
         check_wallpaper(changed, pictures / 'Autumn.jpg')
         run_desktop(host, machine, ['0:wait=Shell_TrayWnd', f'5:shot={restart}', '6:menu=quit'])
         check_wallpaper(restart, pictures / 'Autumn.jpg')

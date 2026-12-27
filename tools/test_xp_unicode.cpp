@@ -8,8 +8,11 @@
 
 namespace User {
 bool IsEdit(unsigned hwnd) { return hwnd == 0x401; }
-unsigned CommonControl(unsigned hwnd) { return hwnd == 0x402 || hwnd == 0x403 ? 4 : 0; }
-unsigned Style(unsigned hwnd) { return hwnd == 0x403 ? 0x10 : 0; }
+unsigned CommonControl(unsigned hwnd) {
+    if (hwnd == 0x404 || hwnd == 0x405) return 6;
+    return hwnd == 0x402 || hwnd == 0x403 ? 4 : 0;
+}
+unsigned Style(unsigned hwnd) { return hwnd == 0x403 || hwnd == 0x405 ? 0x10 : 0; }
 }
 
 namespace X86
@@ -17,6 +20,7 @@ namespace X86
 struct Application {
     struct Module { const char *path; } modules[1] = {{R"(C:\WINDOWS\system32\calc.exe)"}};
     unsigned char memory[98304] = {};
+    bool used[10] = {};
     unsigned temporary = 0, last_error = 0;
     unsigned local_bytes = 0, locks = 0;
     bool cancel = false, read_only = false;
@@ -32,10 +36,30 @@ struct Application {
         return true;
     }
     unsigned Allocate(unsigned n) {
-        assert(temporary < 12 && n <= 4096);
-        return 8192 + 4096 * temporary++;
+        assert(n <= 8192);
+        for (unsigned i=0; i<10; ++i) if (!used[i]) {
+            used[i] = true;
+            ++temporary;
+            return 8192 + 8192*i;
+        }
+        assert(false);
+        return 0;
     }
-    void Free(unsigned p) { assert(temporary && p == 8192 + 4096 * (temporary - 1)); --temporary; }
+    void Free(unsigned p) {
+        assert(temporary && !(p%8192) && p >= 8192 && p <= 81920 && used[p/8192-1]);
+        used[p/8192-1] = false;
+        --temporary;
+    }
+    const char *ReadString(unsigned p) {
+        assert(p < sizeof memory && memchr(memory+p, 0, sizeof memory-p));
+        return reinterpret_cast<const char *>(memory+p);
+    }
+    unsigned FormatMessage(const unsigned *a) {
+        assert(a[0] == 0x400 && a[5] == 8192 && a[6] == 5812);
+        assert(!strcmp(ReadString(a[1]), "%1!ls! %2!ls! %% %3!d!"));
+        assert(Store(a[4], "Luna Blue % 3", 14));
+        return 13;
+    }
     unsigned AnsiNarrow(unsigned c) { return c <= 255 ? c : '?'; }
     unsigned AnsiWide(unsigned c) { return c; }
     static constexpr unsigned ModuleCapacity = 8;
@@ -104,6 +128,8 @@ struct Application {
                 return 0;
             }
             if (a[0] == 0x403) { assert(a[1] == 0x180 && a[3] == 0xabcdef12); return 1; }
+            if (a[0] == 0x404) { assert(a[1] == 0x143 && !strcmp(ReadString(a[3]), "Luna")); return 2; }
+            if (a[0] == 0x405) { assert(a[1] == 0x143 && a[3] == 0x12345678); return 3; }
             assert(a[0] == 0x401);
             if (a[1] == 0xcf) { read_only = a[2] != 0; return 1; }
             if (a[1] == 0x0e) return 6;
@@ -188,6 +214,21 @@ int main()
     assert(app.XpUnicodeApi("SendMessageW", profile, result) && !result && !app.temporary);
     profile[0] = 0x403; profile[1] = 0x180; profile[3] = 0xabcdef12;
     assert(app.XpUnicodeApi("SendMessageW", profile, result) && result == 1 && !app.temporary);
+    unsigned combo[16] = {0x404, 0x143, 0, 5200};
+    assert(app.Store(5200, u"Luna", 10));
+    assert(app.XpUnicodeApi("SendMessageW", combo, result) && result == 2 && !app.temporary);
+    combo[0] = 0x405;
+    combo[3] = 0x12345678;
+    assert(app.XpUnicodeApi("SendMessageW", combo, result) && result == 3 && !app.temporary);
+    constexpr char16_t format[] = u"%1 %2!s! %% %3!d!";
+    unsigned insert[16] = {0x500, 5500, 0, 0, 5800, 36, 5812};
+    unsigned allocated = 0;
+    assert(app.Store(5500, format, sizeof format));
+    assert(app.XpUnicodeApi("FormatMessageW", insert, result) && result == 13);
+    assert(app.temporary == 1 && app.Read(5800, &allocated, 4));
+    assert(!memcmp(app.memory + allocated, u"Luna Blue % 3", 28));
+    app.Free(allocated);
+    assert(!app.temporary);
     unsigned failure[16] = {0x1200, 0, 2, 0, 5200, 8};
     assert(app.XpUnicodeApi("FormatMessageW", failure, result) && result == 7);
     assert(!memcmp(app.memory + 5200, u"Failure", 16));

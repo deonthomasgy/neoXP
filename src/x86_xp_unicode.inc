@@ -217,6 +217,39 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         break;
     API_CASE("LoadStringW") return textOut("LoadStringA", 2, 3);
     API_CASE("FormatMessageW")
+        if (a[0] == 0x500 && a[1] && a[4] && a[5] <= 32768 && narrow(a[1])) {
+            // ALLOCATE_BUFFER | FROM_STRING. FormatMessageA knows
+            // explicit wide inserts, make the W default explicit too.
+            const char *p = ReadString(a[1]);
+            std::string fmt;
+            while (*p && fmt.size() < 8192) {
+                const char c = *p++;
+                fmt += c;
+                if (c != '%' || !*p) continue;
+                const char token = *p++;
+                fmt += token;
+                if (token < '1' || token > '9') continue;
+                if (*p >= '0' && *p <= '9') fmt += *p++;
+                if (*p != '!') fmt += "!ls!";
+                else if (!strncmp(p,"!s!",3)) { fmt += "!ls!"; p += 3; }
+            }
+            if (*p || fmt.size() >= 8192) return false;
+            a[1] = scratch.Make(unsigned(fmt.size()) + 1);
+            const unsigned output = a[4], minimum = a[5];
+            a[4] = scratch.Make(8192);
+            a[5] = 8192;
+            a[0] &= ~0x100u;
+            if (!a[4] || !a[1] || !Store(a[1],fmt.c_str(),unsigned(fmt.size())+1)) return false;
+            result = FormatMessage(a);
+            if (!result) return true;
+            const unsigned size = minimum > result ? minimum : result + 1;
+            const unsigned wide = Allocate(2 * size);
+            if (!wide || !widen(wide,a[4],result+1) || !Store(output,&wide,4)) {
+                if (wide) Free(wide);
+                result = 0;
+            }
+            return true;
+        }
         // System error text with no caller-supplied string arguments.
         if ((a[0] & ~255u) != 0x1200 && ((a[0] & ~255u) != 0x1000 || a[6])) return false;
         return textOut("FormatMessageA", 4, 5);
@@ -314,6 +347,9 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
     API_CASE("CallWindowProcW") ansi = "CallWindowProcA"; break;
     API_CASE("DefWindowProcW") ansi = "DefWindowProcA"; break;
     API_CASE("SendMessageW")
+        if (a[1] >= 0x140 && a[1] <= 0x161 && User::CommonControl(a[0]) == 6 &&
+            Win98Win16Controls::MessageBuffer(6, a[1], User::Style(a[0])) == Win98Win16Controls::StringIn &&
+            !narrow(a[3])) return false;
         if ((a[1] == 0xc || a[1] == 0xc2) && !narrow(a[3])) return false; // WM_SETTEXT, EM_REPLACESEL
         if (a[1] == 0xd) return textOut("SendMessageA", 3, 2); // WM_GETTEXT
         // Include LB_INSERTSTRING from XP's Hardware Profiles. An owner-drawn

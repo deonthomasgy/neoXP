@@ -2,6 +2,7 @@
 #include "dialog_template.h"
 #include "win98_indirect_dialog.h"
 #include "win98_dialog_dispatch.h"
+#include "xp_display.h"
 #include "x86_app.h"
 #include "xp_about.h"
 #include "xp_runtime.h"
@@ -459,6 +460,16 @@ unsigned Application::CreateDialogTemplate(const unsigned char *data, unsigned l
     {
         auto &item = definition->items[i];
         const char *type = item.klass;
+        // XP's Advanced Display page ends with a Help Center link.
+        // Native COMCTL has no SysLink. Retain the guidance as text
+        // without offering an unavailable Help Center action.
+        if (xp_compatibility && XpDisplay::available && item.id == 1848 &&
+            type && !strcmp(type,"SysLink") && instance &&
+            ModuleIndex(instance) != ModuleCapacity && ModuleIndex(instance) == FindModule(XpDisplay::theme)) {
+            type = "STATIC";
+            item.style &= ~0x10000u;
+            if (char *more = strstr(item.title,"  Learn more")) *more = 0;
+        }
         if (item.class_id)
         {
             const char *names[] = {"BUTTON", "EDIT", "STATIC", "LISTBOX", "SCROLLBAR", "COMBOBOX"};

@@ -3,7 +3,7 @@
 """Change the resolution in Display Properties on an isolated macOS profile.
 
 Run with build/analysis-venv/bin/python. All input goes to dummy SDL displays.
-Exercises the Me DESK.CPL notification that crashed Explorer after resizing.
+Exercise all pages of XP Display Properties, including Apply and confirmation.
 """
 import argparse
 import os
@@ -51,12 +51,10 @@ def exercise(root, support, host, classic):
         log = run([
             '1.5:menu=describe', '2:menu=settings', f'3:shot={initial}',
             '3.5:rclick=450,200', '4:click=493,366', '4.1:wait=#32770|Display Properties',
-            f'5.5:click=343,43{dialog}', f'7:click=321,334{dialog}', '7.5:key=27',
-            '9:button=Apply', '10.5:key=0d', '11:wait=#32770|Monitor Settings',
+            f'5:click=36,41{dialog}', f'6:click=304,41{dialog}',
+            f'7:click=133,329{dialog}', '9:button=Apply', '10:wait=#32770|Monitor Settings',
             '11:idle=750', '12:button=Yes',
-            # Saving the Screen Saver page notifies the shell with a string in
-            # DESK.CPL. The receiving process must get its own copy of it.
-            f'13.5:click=115,43{dialog}', '13.5:idle=650', f'14.5:click=193,43{dialog}',
+            f'13.5:click=174,41{dialog}', '13.5:idle=650', f'14.5:click=242,41{dialog}',
             '14.5:idle=650', '15.5:button=OK', '16:idle=1000',
             '17:move=60,50', '18:tops=1', f'19:shot={resized}', '20:menu=quit',
         ])
@@ -68,7 +66,9 @@ def exercise(root, support, host, classic):
             raise AssertionError('Unexpected machine controls in the XP menu')
         if f'preferences Machine folder: {machine}' not in log:
             raise AssertionError('Settings did not show the active XP profile')
-        if 'ScreenSaveUsePassword' not in log or 'Monitor Settings reached' not in log:
+        if ('Monitor Settings reached' not in log or 'EXCEPTION c0000005' in log or
+                r'dll mapped c:\windows\system32\desk.cpl ' not in log.lower() or
+                r'dll mapped c:\windows\system32\themeui.dll ' not in log.lower()):
             raise AssertionError('Display Properties did not apply the requested changes')
         check_frame(initial, (1024, 768))
         changed = check_frame(resized, (1152, 864))

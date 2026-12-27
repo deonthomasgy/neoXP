@@ -3,6 +3,7 @@
 #include <string.h>
 #include <strings.h>
 #include <string>
+#include "xp_display.h"
 
 namespace XpCompat
 {
@@ -54,8 +55,10 @@ inline std::string PanelCommand(const char *exe, const char *line)
     constexpr char compatibility[] = "C:\\WINDOWS\\SYSTEM\\";
     if (!strncasecmp(p,compatibility,sizeof compatibility-1)) p += sizeof compatibility-1;
     constexpr char panel[] = "sysdm.cpl";
-    if (strncasecmp(p,panel,sizeof panel-1)) return {};
-    const char *end = p + sizeof panel-1;
+    constexpr char display[] = "desk.cpl";
+    const char *end = !strncasecmp(p,panel,sizeof panel-1) ? p + sizeof panel-1 :
+                      XpDisplay::available && !strncasecmp(p,display,sizeof display-1) ? p + sizeof display-1 : nullptr;
+    if (!end) return {};
     if (quoted && *end++ != '"') return {};
     if (*end && !strchr(", \t",*end)) return {};
     return std::string(line,start) + "C:\\WINDOWS\\system32\\" + p;

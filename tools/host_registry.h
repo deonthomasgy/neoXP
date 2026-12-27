@@ -46,6 +46,7 @@ inline bool Start(FILE *output = stdout, bool xp_profile = false, bool xp_only =
     std::vector<unsigned char> system, user, netamd, netcli;
     Registry::Hives hives;
     XpNt::Profile nt;
+    XpDisplay::available = false;
     XpNt::version = {};
     XpNt::service_count = 0;
     XpNt::computer_name[0] = 0;
@@ -75,6 +76,14 @@ inline bool Start(FILE *output = stdout, bool xp_profile = false, bool xp_only =
                     if (ReadGuestFile(session,"C:\\WINDOWS\\system32\\config\\system",file))
                         HostXpRegistry::System(file,nt);
                     if (xp_only && !XpNt::service_count) return false;
+                    auto image = [&](const char *path) {
+                        return ReadGuestFile(session,path,file) && file.size() >= 64 &&
+                               file[0] == 'M' && file[1] == 'Z' &&
+                               HostXpRegistry::View{file.data(),unsigned(file.size())}.dword(
+                                   Win98VersionInfo::Long(file.data(),60)) == 0x4550;
+                    };
+                    nt.display = !xp_only && nt.display && image(XpDisplay::panel) &&
+                                 image(XpDisplay::theme) && image("C:\\WINDOWS\\SYSTEM\\SHELL32.DLL");
                     hives.nt = &nt;
                     XpNt::version = nt.version;
                     fprintf(output,"neoXP NT registry: version %u.%u.%u SP%u, %u settings\n",
@@ -91,6 +100,7 @@ inline bool Start(FILE *output = stdout, bool xp_profile = false, bool xp_only =
     const auto &store = Registry::System();
     Registry::StartFrom(nullptr);
     const unsigned error = Registry::SystemInitializationError();
+    XpDisplay::available = !error && store.start.source == 2 && nt.display;
     static const char *const sources[] = {"nothing", "image", "hives C:\\WINDOWS\\SYSTEM.DAT C:\\WINDOWS\\USER.DAT"};
     fprintf(output, "NEO98 HOST registry starts from %s keys=%u values=%u lan=%u error=%u\n",
            xp_only ? "XP SYSTEM and SOFTWARE" : sources[store.start.source < 3 ? store.start.source : 0], store.start.keys, store.start.values,

@@ -9,7 +9,7 @@ neoXP runs 32-bit Windows XP programs on Apple silicon. The host is a native ARM
 | Standalone | An individual program. Notepad opens by default. Calculator and the Service Controller also run. | An extracted XP installation only |
 | Desktop | XP Explorer, the two-column Start menu, the taskbar and a desktop with shortcuts | An extracted XP installation and a local Windows Me compatibility layer |
 
-Both profiles have been tested with **32-bit English Windows XP Professional SP3**. Compatibility varies by program. Standalone cannot yet run a full Explorer desktop. The desktop uses the installed XP Explorer, Control Panel launchers and System Properties applet. Several shell libraries, the Display Properties applet and some controls still rely on Windows Me.
+Both profiles have been tested with **32-bit English Windows XP Professional SP3**. Compatibility varies by program. Standalone cannot yet run a full Explorer desktop. The desktop uses the installed XP Explorer, Control Panel launchers, System Properties and Display Properties. The Background page, several shell libraries and some controls still rely on Windows Me. If the XP display components are unavailable, neoXP uses the compatibility display applet.
 
 ## Build on macOS
 

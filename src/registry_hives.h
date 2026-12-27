@@ -16,6 +16,7 @@
 #pragma once
 #include "neo98_hardware.h"
 #include "xp_nt_profile.h"
+#include "xp_display.h"
 #include "win98_creg.h"
 #include <new>
 #include <string.h>
@@ -621,6 +622,18 @@ class Import
         if (input.xp_profile) {
             XpShellDefaults();
             if (input.nt) {
+                if (!nt_only && input.nt->display) {
+                    for (const char *id : XpDisplay::classes) {
+                        // The Desk handler uses a per-sheet class factory.
+                        // Leave the legacy PlusPack CLSID alone.
+                        if (id == XpDisplay::extension) continue;
+                        auto key = builder.Join(Text("Software\\Classes\\CLSID\\"),Text(id),Text("\\InprocServer32"));
+                        PutText(0,key,"",Text(XpDisplay::theme));
+                        PutText(0,key,"ThreadingModel",Text("Apartment"));
+                    }
+                    PutText(0,Text("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\VisualStyleDirs"),
+                            "1",Text("C:\\WINDOWS\\Resources\\Themes"));
+                }
                 for (unsigned i=0; i<input.nt->count; ++i) {
                     const auto &value = input.nt->values[i];
                     if (value.type == 4)

@@ -3,6 +3,9 @@
 // The caller filter is in Resolve. Do not change the 9x export tables.
 #include "xp_nt_version.h"
 #include "xp_about.h"
+#include "xp_display.h"
+#include "xp_luna_draw.h"
+#include "user_settings.h"
 namespace X86
 {
 unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ordinal)
@@ -10,6 +13,57 @@ unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ord
     struct Entry {
         const char *dll, *name;
         unsigned argc, ordinal = 0;
+    };
+    static constexpr Entry display[] = {
+        {"KERNEL32.DLL", "ProcessIdToSessionId", 2},
+        {"KERNEL32.DLL", "GetSystemDefaultUILanguage", 0},
+        {"KERNEL32.DLL", "DelayLoadFailureHook", 2},
+        {"UXTHEME.DLL", "IsThemeActive", 0},
+        {"UXTHEME.DLL", "GetCurrentThemeName", 6},
+        {"UXTHEME.DLL", "QueryThemeServices", 0, 1},
+        {"MSGINA.DLL", "IsWelcomeScreenEnabled", 0, 13},
+        {"USER32.DLL", "EnumDisplayDevicesW", 4},
+        {"USER32.DLL", "DrawCaptionTempW", 7},
+        {"USER32.DLL", "SendDlgItemMessageW", 5},
+        {"SHELL32.DLL", "SHCreatePropSheetExtArrayW", 3, 168},
+        {"KERNEL32.DLL", "GetProcAddress", 2},
+        {"COMCTL32.DLL", "PropertySheetW", 1},
+        {"NEOXP.NT", "XpSheetCallback", 3},
+        {"NEOXP.NT", "XpSheetSubclass", 6},
+        {"NEOXP.NT", "XpDesktopPage", 2},
+        {"USER32.DLL", "EnumDisplaySettingsExW", 4},
+        {"USER32.DLL", "ChangeDisplaySettingsW", 2},
+        {"USER32.DLL", "ChangeDisplaySettingsExW", 5},
+        {"SHLWAPI.DLL", "SHLoadIndirectString", 4, 487},
+        {"SHLWAPI.DLL", "SHPropertyBag_ReadStr", 4, 494},
+        {"SHLWAPI.DLL", "SHPropertyBag_WriteStr", 3, 495},
+        {"SHLWAPI.DLL", "SHPropertyBag_ReadLong", 3, 496},
+        {"SHLWAPI.DLL", "SHPropertyBag_WriteLong", 3, 497},
+        {"SHLWAPI.DLL", "SHPropertyBag_WriteBOOL", 3, 499},
+        {"SHLWAPI.DLL", "SHPropertyBag_ReadDWORD", 3, 507},
+        {"SHLWAPI.DLL", "SHPropertyBag_WriteDWORD", 3, 508},
+        {"SHLWAPI.DLL", "SHPropertyBag_ReadBOOL", 3, 534},
+        {"UXTHEME.DLL", "ThemeSystemParametersInfoW", 4, 45},
+        {"UXTHEME.DLL", "ThemeGetSystemMetrics", 1, 43},
+        {"UXTHEME.DLL", "EnumThemeColors", 4, 9},
+        {"UXTHEME.DLL", "EnumThemeSizes", 4, 10},
+        {"UXTHEME.DLL", "GetThemeDefaults", 5, 7},
+        {"UXTHEME.DLL", "EnumThemes", 3, 8},
+        {"UXTHEME.DLL", "DrawThemePreview", 8, 13},
+        {"UXTHEME.DLL", "OpenThemeFile", 5, 2},
+        {"UXTHEME.DLL", "CloseThemeFile", 1, 3},
+        {"UXTHEME.DLL", "ThemeFileInfo", 2, 14},
+        {"UXTHEME.DLL", "OpenThemeDataFromFile", 4, 16},
+        {"UXTHEME.DLL", "ThemeColorFromFile", 2, 18},
+        {"UXTHEME.DLL", "ThemeFontFromFile", 3, 19},
+        {"UXTHEME.DLL", "ThemeApplyOptions", 1, 29},
+        {"UXTHEME.DLL", "GetThemeParseErrorInfo", 1, 48},
+        {"UXTHEME.DLL", "SetSystemVisualStyle", 4, 65},
+        {"UXTHEME.DLL", "GetThemeSysColor", 2},
+        {"UXTHEME.DLL", "GetThemeSysString", 4},
+        {"UXTHEME.DLL", "GetThemeSysBool", 2},
+        {"UXTHEME.DLL", "GetThemeDocumentationProperty", 4},
+        {"SECUR32.DLL", "GetUserNameExW", 3},
     };
     static constexpr Entry entries[] = {
         {"WINSPOOL.DRV","OpenPrinterW",3}, {"WINSPOOL.DRV","ClosePrinter",1},
@@ -78,16 +132,28 @@ unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ord
         {"DNSAPI.DLL", "DnsStatusString", 4},
         {"CREDUI.DLL", "CredUIPromptForCredentialsW", 10},
     };
-    for (const auto &entry : entries)
-        if (Same(dll, entry.dll) && (name ? !strcmp(entry.name, name) : entry.ordinal && entry.ordinal == ordinal)) {
-            if (const unsigned found = FindImport("NEOXP.NT", entry.name)) return GateBase + 16 * (found - 1);
-            return NewImport("NEOXP.NT", entry.name, entry.argc);
-        }
-    return 0;
+    auto lookup = [&](const auto &entries) {
+        for (const auto &entry : entries)
+            if (Same(dll, entry.dll) && (name ? !strcmp(entry.name, name) : entry.ordinal && entry.ordinal == ordinal)) {
+                if (const unsigned found = FindImport("NEOXP.NT", entry.name)) return GateBase + 16 * (found - 1);
+                return NewImport("NEOXP.NT", entry.name, entry.argc);
+            }
+        return 0u;
+    };
+    if (XpDisplay::available && Same(modules[0].path,XpCompat::Rundll) &&
+        FindModule(XpDisplay::panel) != ModuleCapacity)
+        if (unsigned result = lookup(display)) return result;
+    return lookup(entries);
 }
 
 unsigned Application::XpNtApi(ApiName name, const unsigned *a)
 {
+    struct ModalSheet {
+        Application *app;
+        unsigned callback;
+        ModalSheet *previous;
+    };
+    static thread_local ModalSheet *sheet = nullptr;
     constexpr unsigned NotImplemented = 0xc0000002u, BadAddress = 0xc0000005u, InvalidSid = 0xc0000078u;
     auto read = [&](unsigned address, void *data, unsigned size) {
         return address && virtual_memory.Access(address, size, false) && Read(address, data, size);
@@ -115,6 +181,39 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
         return n;
     };
     switch (name.id) {
+    API_CASE("ProcessIdToSessionId") {
+        if(a[0]!=process_id) { last_error=87;return 0; }
+        const unsigned session=0;
+        return write(a[1],&session,4);
+    }
+    API_CASE("GetSystemDefaultUILanguage") return DefaultLocaleApi("GetSystemDefaultLangID");
+    API_CASE("DelayLoadFailureHook") {
+        if (!a[0] || !a[1]) return 0;
+        char dll[260] = {};
+        snprintf(dll,sizeof dll,"%s",ReadString(a[0]));
+        if (Same(dll,"UXTHEME.DLL") || Same(dll,"MSGINA.DLL")) {
+            const char *function = a[1] <= 0xffff ? nullptr : ReadString(a[1]);
+            const unsigned ordinal = function ? 0 : a[1];
+            unsigned address = XpNtImport(dll,function,ordinal);
+            if (!address) address = XpExplorerImport(dll,function,ordinal);
+            return address;
+        }
+        return XpExplorerApi(name,a);
+    }
+    API_CASE("IsThemeActive") return XpLuna::enabled;
+    // No guest logon screen or fast user switching in the native host.
+    API_CASE("IsWelcomeScreenEnabled") return 0;
+    API_CASE("QueryThemeServices") return XpLuna::enabled ? 1 : 0;
+#include "x86_xp_display.inc"
+    API_CASE("ThemeSystemParametersInfoW") {
+        if (a[0] == 14 || a[0] == 16 || a[0] == 83 || a[0] == 84)
+            return Api("SystemParametersInfoA",a);
+        unsigned value = 0;
+        if (XpUnicodeApi("SystemParametersInfoW",a,value)) return value;
+        last_error = 120; return 0;
+    }
+    API_CASE("ThemeGetSystemMetrics") return Api("GetSystemMetrics",a);
+    API_CASE("GetUserNameExW") last_error=120;return 0;
     API_CASE("OpenPrinterW") API_CASE("ClosePrinter") API_CASE("GetPrinterDriverW")
     API_CASE("DragFinish")
     API_CASE("DragQueryFileW") API_CASE("ChooseFontW") API_CASE("PageSetupDlgW")

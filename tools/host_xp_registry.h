@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "../src/xp_nt_profile.h"
+#include "../src/xp_display.h"
 #include <cstdio>
 #include <cstring>
 #include <strings.h>
@@ -160,6 +161,26 @@ inline void HardwareProfile(const Hive &hive, View control, XpNt::Profile &profi
         number(selected,name,path);
 }
 
+// Accept only the installed XP ThemeUI server and the Desk page handler.
+// The native host expands the known system root itself. No arbitrary path
+// from an offline COM entry becomes an executable dependency.
+inline bool DisplayPages(const Hive &hive, View classes)
+{
+    auto matches = [](View v, const char *text) {
+        return v.n >= 2 && v.word(v.n-2) == 0 && v.matches(0,v.n-2,false,text);
+    };
+    for (const char *id : XpDisplay::classes) {
+        auto server = hive.child(hive.child(classes,id),"InprocServer32");
+        if (!matches(hive.value(server,"",2),"%SystemRoot%\\system32\\themeui.dll") ||
+            !matches(hive.value(server,"ThreadingModel",1),"Apartment")) return false;
+    }
+    auto path = hive.root;
+    for (const char *key : {"Microsoft","Windows","CurrentVersion","Controls Folder",
+                            "Desk","shellex","PropertySheetHandlers","PlusPack CPL Extension"})
+        path = hive.child(path,key);
+    return matches(hive.value(path,"",1),XpDisplay::extension);
+}
+
 inline bool Software(const Bytes &data, XpNt::Profile &profile)
 {
     const Hive hive(data);
@@ -183,6 +204,7 @@ inline bool Software(const Bytes &data, XpNt::Profile &profile)
     // The XP Start panel resolves these commands by CLSID. Import only
     // their display names. Do not replace any of the guest's COM servers.
     const auto commands = hive.child(hive.child(hive.root,"Classes"),"CLSID");
+    profile.display = DisplayPages(hive,commands);
     for (const char *clsid : {"{2559A1F0-21D7-11D4-BDAF-00C04F60B9F0}",
                               "{2559A1F1-21D7-11D4-BDAF-00C04F60B9F0}",
                               "{2559A1F3-21D7-11D4-BDAF-00C04F60B9F0}"}) {
