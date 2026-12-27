@@ -2,14 +2,43 @@
 // Native Win32 marshalling and Files provider around original KRNL profile bodies.
 #include "x86_app.h"
 #include "profile_files.h"
+#include "xp_nt_profile.h"
+#include "xp_runtime.h"
 #include "win98_profile_struct.h"
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 namespace X86 {
 namespace {
 struct CopyString {unsigned char*p=nullptr;explicit CopyString(const char*s){if(s){unsigned n=strlen(s)+1;p=(unsigned char*)malloc(n);if(p)memcpy(p,s,n);}}~CopyString(){free(p);}};
 }
 unsigned Application::ProfileString(const char*section,const char*key,const char*fallback,char*out,unsigned capacity,const char*filename){
+ // XP Explorer checks whether it is the configured shell before it
+ // creates the taskbar. Honor the installed NT IniFileMapping for that
+ // query, without changing the file or redirecting other INI lookups.
+ if (XpRuntime::standalone && section && key && filename && !strcasecmp(section,"boot") &&
+     !strcasecmp(key,"shell") && (!strcasecmp(filename,"system.ini") ||
+                                  !strcasecmp(filename,"C:\\WINDOWS\\system.ini"))) {
+     if (!capacity || capacity > 65535) return 0;
+     auto read = [&](const char *path) -> const char * {
+         unsigned node = 0;
+         bool created = false;
+         const Registry::Value *value = nullptr;
+         if (registry.store.Open(registry.store.roots[2],path,false,node,created) ||
+             registry.store.Query(node,"Shell",value) || !value || value->type != 1 ||
+             !value->data || !value->size || value->data[value->size-1]) return nullptr;
+         return reinterpret_cast<const char *>(value->data);
+     };
+     const char *mapping = read(XpNt::Profile::boot);
+     if (mapping && !strcasecmp(mapping,XpNt::Profile::shell_mapping)) {
+         const char *shell = read(XpNt::Profile::winlogon);
+         if (!shell) shell = fallback ? fallback : "";
+         const unsigned length = strnlen(shell,capacity-1);
+         memcpy(out,shell,length);
+         out[length] = 0;
+         return length;
+     }
+ }
  using namespace Win98Profile;if(capacity>65535)return 0;CopyString value(fallback);if(fallback&&!value.p)return 0;auto&service=ProfileFiles::System();Buffer*b=service.Acquire(filename,false,Now()/1000,files);if(!b&&service.LastError())last_error=service.LastError();unsigned char empty[3]={'\r','\n',0};
  if(!section){if(!b){if(capacity)out[0]=0;return 0;}return SectionNames(b->text,b->size,(unsigned char*)out,capacity);}
  return Win98Profile::String(b?b->text:empty,b?b->size:3,(const unsigned char*)section,(const unsigned char*)key,value.p,(unsigned char*)out,capacity);

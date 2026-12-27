@@ -104,7 +104,10 @@ const char *field(const XpNt::Profile &profile, const char *path, const char *na
 void software() {
     Fixture f;
     const unsigned version = f.string("CurrentVersion","5.1");
-    auto cv = f.key("CurrentVersion",{},{
+    auto winlogon = f.key("Winlogon",{},{f.string("Shell","Explorer.exe"),f.string("Other","ignored")});
+    auto boot = f.key("boot",{},{f.string("shell",XpNt::Profile::shell_mapping)});
+    auto mapping = f.key("IniFileMapping",{f.key("system.ini",{boot})});
+    auto cv = f.key("CurrentVersion",{winlogon,mapping},{
         version, f.string("CurrentBuildNumber","2600"), f.string("CSDVersion","Service Pack 3"),
         f.string("ProductName","Windows XP Home Edition"),f.string("Ignored","not imported")});
     auto nt = f.key("windows nt",{cv},{},"lf",true);
@@ -143,6 +146,8 @@ void software() {
         return nullptr;
     };
     const char *open = shell("Software\\Classes\\exefile\\shell\\open\\command");
+    assert(!strcmp(shell(XpNt::Profile::boot),XpNt::Profile::shell_mapping));
+    assert(!strcmp(shell(XpNt::Profile::winlogon),"Explorer.exe"));
     assert(open && !strcmp(open,"\"%1\" %*"));
     assert(!shell("Software\\Classes\\cplfile\\shell\\cplopen\\command"));
     const char *folder = shell("Software\\Classes\\Folder\\shell\\open\\command");
@@ -211,6 +216,30 @@ void systemHive() {
     assert(!XpNt::service_count && !XpNt::computer_name[0]);
 }
 
+void sessionSounds() {
+    XpNt::Profile profile{};
+    auto load = [&](const std::string &start, const std::string &stop) {
+        Fixture f;
+        auto opening = f.key("SystemStart",{f.key(".Current",{}, {f.string("",start,2)})});
+        auto closing = f.key("SystemExit",{f.key(".Current",{}, {f.string("",stop)})});
+        auto apps = f.key("Apps",{f.key(".Default",{opening,closing})});
+        f.root(f.key("NTUSER",{f.key("AppEvents",{f.key("Schemes",{apps})})}));
+        SessionSounds(Hive(f.file),profile);
+    };
+    load("%SystemRoot%\\media\\Windows XP Startup.wav", "c:\\windows\\Media\\Closing.WAV");
+    assert(!strcmp(profile.startup,"C:\\WINDOWS\\Media\\Windows XP Startup.wav"));
+    assert(!strcmp(profile.shutdown,"C:\\WINDOWS\\Media\\Closing.WAV"));
+    Fixture missing;
+    SessionSounds(Hive(missing.file),profile);
+    assert(profile.startup[0] && profile.shutdown[0]);
+    load("", "C:\\Windows\\Media\\..\\unrelated.wav");
+    assert(!profile.startup[0] && !profile.shutdown[0]);
+    load("\\\\server\\share\\start.wav", "%SystemRoot%\\Media\\wrong.exe");
+    assert(!profile.startup[0] && !profile.shutdown[0]);
+    load("C:\\Windows\\Media\\"+std::string(256,'x')+".wav", "%SystemRoot%\\Media\\test.wav:bad.wav");
+    assert(!profile.startup[0] && !profile.shutdown[0]);
+}
+
 void invalidData() {
     Fixture f;
     const unsigned root = f.key("root");
@@ -237,6 +266,7 @@ void invalidData() {
 int main() {
     software();
     systemHive();
+    sessionSounds();
     invalidData();
     puts("PASS XP registry reader, active control set, hardware profiles and service catalog");
 }

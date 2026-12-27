@@ -9,8 +9,7 @@
             // Keep an unavailable namespace command out of the partial XP
             // shell-extension path. Other desktop operations stay live.
             const unsigned title = String("neoXP Standalone");
-            const unsigned text = String("This command is unavailable in the standalone preview. "
-                                         "Open neoXP directly to use the compatibility desktop.");
+            const unsigned text = String("This command is unavailable in the standalone preview.");
             const unsigned args[] = {a[0],text,title,0x10040};
             if (title && text) MessageBoxApi("MessageBoxA",args);
             if (title) Free(title);

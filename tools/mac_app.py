@@ -486,8 +486,7 @@ def xp_emulator(macos, resources):
     return source, binary
 
 
-def bundle_9x_resources(binary, macos, resources, neome, identity, signing_options):
-    from native_app import with_host_media
+def bundle_host_resources(binary, macos, resources, identity, signing_options):
     # The table of the fields of a saved state (tools/state_layout.py). It was made from the debug information of
     # this very link and names the program by its UUID, which strip and the
     # new install names leave alone; without it the app keeps no states of
@@ -505,6 +504,10 @@ def bundle_9x_resources(binary, macos, resources, neome, identity, signing_optio
     helper.chmod(0o755)
     subprocess.run(['strip', '-S', '-x', str(helper)], check=True, capture_output=True)
     subprocess.run(['codesign', '--force', '--sign', identity, *signing_options, str(helper)], check=True, capture_output=True)
+
+
+def bundle_9x_resources(resources, neome):
+    from native_app import with_host_media
     (resources / 'setup/tools').mkdir(parents=True)
     for name in SETUP_FILES:
         shutil.copyfile(ROOT / 'tools' / name, resources / 'setup/tools' / name)
@@ -555,7 +558,9 @@ def build_app(build=True, target=APP, *, setup_vm=False):
     identity = signing_identity()
     signing_options = [] if identity == '-' else ['--options', 'runtime', '--timestamp']
     if not setup_vm:
-        bundle_9x_resources(binary, macos, resources, neome or xp, identity, signing_options)
+        bundle_host_resources(binary, macos, resources, identity, signing_options)
+        if not xp:
+            bundle_9x_resources(resources, neome)
     shutil.copyfile(ROOT / 'COPYING', resources / 'COPYING')
     shutil.copyfile(ROOT / 'THIRD_PARTY.md', resources / 'THIRD_PARTY.md')
     shutil.copytree(ROOT / 'LICENSES', resources / 'LICENSES')

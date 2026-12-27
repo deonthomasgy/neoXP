@@ -21,6 +21,7 @@ struct Profile {
     Version version;
     bool display = false;
     char classic[712] = {}; // XP version 2 appearance scheme from Default User
+    char startup[260] = {}, shutdown[260] = {}; // resolved XP session sound aliases
     struct Entry {
         char path[96]; // also owns the selected Hardware Profiles\#### path
         const char *name;
@@ -35,11 +36,14 @@ struct Profile {
         char text[260];
         unsigned type;
     };
-    ShellEntry shell[72] = {};
+    ShellEntry shell[74] = {};
     unsigned shell_count = 0;
     Entry values[32] = {};
     unsigned count = 0;
     static constexpr char current[] = "Software\\Microsoft\\Windows NT\\CurrentVersion";
+    static constexpr char winlogon[] = "Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon";
+    static constexpr char boot[] = "Software\\Microsoft\\Windows NT\\CurrentVersion\\IniFileMapping\\system.ini\\boot";
+    static constexpr char shell_mapping[] = "SYS:Microsoft\\Windows NT\\CurrentVersion\\Winlogon";
     static constexpr char computer[] = "System\\CurrentControlSet\\Control\\ComputerName\\ComputerName";
     static constexpr char options[] = "System\\CurrentControlSet\\Control\\ProductOptions";
     static constexpr char config[] = "System\\CurrentControlSet\\Control\\IDConfigDB";

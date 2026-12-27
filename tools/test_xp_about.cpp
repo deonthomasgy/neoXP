@@ -5,6 +5,12 @@
 
 int main()
 {
+    char license[] = "See the <A>agreement</A> for terms.";
+    XpAbout::LicenseLabel(license);
+    assert(!strcmp(license, "See the agreement for terms."));
+    char partial[] = "<A>incomplete";
+    XpAbout::LicenseLabel(partial);
+    assert(!strcmp(partial, "<A>incomplete"));
     DialogResource::Template dialog{};
     dialog.width = 275;
     dialog.height = 200;
@@ -17,7 +23,7 @@ int main()
     };
     add(13568, "Application %s");
     add(13579, "");
-    add(13586, "");
+    add(XpAbout::LicenseControl, "");
     add(13575, "");
     add(13576, "");
     add(13571, "");

@@ -54,14 +54,31 @@ inline bool Ready(const std::string &machine)
            HostSettings::Exists(machine + "/C.registry");
 }
 
+// Finder and the desktop shortcut must share one XP drive, preferences,
+// journal and single-instance lock. Only an explicit --machine can opt in
+// to a legacy Runtime, even if a previous release saved one in settings.ini.
+struct Launch {
+    std::string machine;
+    bool desktop = false;
+    bool StandaloneProfile() const { return desktop || Standalone(HostSettings::DriveC(machine)); }
+    bool Valid() const { return (!desktop || Standalone(machine + "/C")) && Ready(machine); }
+};
+
+inline Launch Select(const std::string &home, int argc, char **argv)
+{
+    Launch launch{home + "/neoXP-standalone", true};
+    for (int i = 1; i + 1 < argc; ++i)
+        if (!strcmp(argv[i], "--machine")) launch = {argv[++i], false};
+    return launch;
+}
+
 inline bool HasControlPanels(const std::string &machine)
 {
     return HostSettings::Exists(machine + "/C/WINDOWS/system32/rundll32.exe") &&
            HostSettings::Exists(machine + "/C/WINDOWS/system32/control.exe");
 }
 
-// Settings selects a full desktop. Standalone profiles are explicitly
-// launched with --machine and have a separate set of preferences.
+// The machine picker is available only in an explicit compatibility session.
 inline std::string ProfileRoot(const std::string &folder)
 {
     auto root = folder;

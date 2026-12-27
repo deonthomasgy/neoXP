@@ -86,6 +86,20 @@ def exercise(root, host):
                 or any(w['title'] == 'Run' and w['visible'] for w in desktop['windows'])):
             raise AssertionError('Run must open only Calculator and dismiss its dialog')
         print('PASS standalone Run, invalid command, keyboard retry and Calculator', flush=True)
+        # WINVER uses the service pack's own About resource. This is a
+        # separate entry point from the Explorer Help menu.
+        log = run('2.5:click=22,752', '3:wait=DV2ControlHost|Start Menu',
+                  f'3.7:click={places[0]+40},{places[1]+9*25+12}', '4.7:wait=#32770|Run',
+                  '5.5:type=winver', '6:key=0d', '7:wait=#32770|About Windows',
+                  '8:tops=2', '9:key=0d', '10:tops=1', '11:menu=quit')
+        about, closed = tops(log)
+        version = window(about, '#32770')
+        if (not version or version['title'] != 'About Windows' or version['id'] != about['foreground']
+                or 'title=Version 5.1 (Build 2600' not in log or 'Service Pack 3)' not in log
+                or r'createprocess application="c:\windows\system32\winver.exe"' not in log.lower()
+                or window(closed, '#32770') or not (window(closed, 'Shell_TrayWnd') or {}).get('visible')):
+            raise AssertionError('XP WINVER did not open and dismiss About Windows')
+        print('PASS standalone Run > winver and XP About Windows', flush=True)
         log = run('2.5:click=22,752', '3:wait=DV2ControlHost|Start Menu',
                   f'3.7:click={places[0]+40},{places[1]+4*25+12}',
                   '4.3:wait=CabinetWClass|My Computer', '5.3:tops=1',

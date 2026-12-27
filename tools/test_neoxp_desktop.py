@@ -33,6 +33,8 @@ def run_desktop(host, machine, steps, extra_args=('--desktop', '1024x768'), *, c
     # name of the failed step. Never emit the log or a registration dialog.
     if f'drive C: {machine}/C' not in log:
         raise RuntimeError('The native host did not open the test profile')
+    if r'\WINDOWS\NEO98HW.EXE' in log.upper() or 'class=AutoRunMain' in log:
+        raise AssertionError('XP desktop automatically launched the 9x tray helper or a mounted disc')
     if result.returncode or 'menu-script quit ok' not in log or 'FAULT BOX' in log or 'CRASHREPORT' in log:
         last = next((line for line in reversed(log.splitlines())
                      if line.startswith('NEO98 HOST input ') and len(line) < 120), 'startup')

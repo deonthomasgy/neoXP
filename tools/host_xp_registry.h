@@ -124,6 +124,42 @@ public:
     }
 };
 
+// Read only the two session aliases. Accept local WAV names in XP's Media
+// directory, never expand arbitrary variables or follow an external path.
+// An explicit empty selection in the user hive overrides Default User.
+inline void SessionSounds(const Hive &hive, XpNt::Profile &profile)
+{
+    auto apps = hive.root;
+    for (const char *key : {"AppEvents", "Schemes", "Apps", ".Default"})
+        apps = hive.child(apps, key);
+    auto sound = [&](const char *event, char (&dest)[260]) {
+        const auto key = hive.child(hive.child(apps, event), ".Current");
+        if (!key.n) return;
+        dest[0] = 0;
+        auto value = hive.value(key, "", 2);
+        if (!value.n) value = hive.value(key, "", 1);
+        if (value.n < 12 || (value.n & 1) || value.word(value.n-2) ||
+            !value.matches(value.n-10, 8, false, ".wav")) return;
+        constexpr char media[] = "C:\\WINDOWS\\Media\\";
+        for (const char *prefix : {"%SystemRoot%\\Media\\", media}) {
+            const unsigned bytes = 2 * std::strlen(prefix);
+            if (!value.matches(0, bytes, false, prefix)) continue;
+            const unsigned length = (value.n - bytes) / 2 - 1;
+            if (length <= 4 || length > sizeof dest - sizeof media) return;
+            for (unsigned i = 0; i < length; ++i) {
+                const unsigned c = value.word(bytes + 2*i);
+                if (c < 32 || c > 126 || std::strchr("\\/:*?\"<>|", c)) return;
+                dest[sizeof media - 1 + i] = char(c);
+            }
+            std::memcpy(dest, media, sizeof media - 1);
+            dest[sizeof media - 1 + length] = 0;
+            return;
+        }
+    };
+    sound("SystemStart", profile.startup);
+    sound("SystemExit", profile.shutdown);
+}
+
 // Supply the active XP profile to SYSDM's Hardware Profiles dialog. The
 // virtual machine's device tree is separate from the offline NT install.
 inline void HardwareProfile(const Hive &hive, View control, XpNt::Profile &profile)
@@ -228,6 +264,13 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging
         entry.type=type;
         ++profile.shell_count;
     };
+    // XP redirects SYSTEM.INI [boot] shell to the NT Winlogon key.
+    // Import only this mapping and the supported Explorer shell.
+    auto nt = hive.root;
+    for (const char *key : {"Microsoft","Windows NT","CurrentVersion"}) nt = hive.child(nt,key);
+    auto boot = hive.child(hive.child(hive.child(nt,"IniFileMapping"),"system.ini"),"boot");
+    field(boot,XpNt::Profile::boot,"Shell",XpNt::Profile::shell_mapping);
+    field(hive.child(nt,"Winlogon"),XpNt::Profile::winlogon,"Shell","Explorer.exe");
     // Explorer merges the user's shortcuts with the machine-wide ones.
     // XP stores the expanded guest paths in Shell Folders. Only project
     // those local paths into User Shell Folders, without using the host's

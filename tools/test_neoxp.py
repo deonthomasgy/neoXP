@@ -26,6 +26,12 @@ class XPTests(unittest.TestCase):
 #include "host_xp.h"
 #include <iostream>
 int main(int argc, char **argv) {
+    if (argc >= 2 && std::string(argv[1]) == "--select") {
+        const auto launch = HostXP::Select(HostSettings::Home(), argc-1, argv+1);
+        std::cout << launch.desktop << " " << launch.StandaloneProfile() << " "
+                  << launch.Valid() << " " << launch.machine;
+        return 0;
+    }
     if (argc == 3 && std::string(argv[1]) == "--ready") {
         std::cout << HostXP::Ready(argv[2]);
         return 0;
@@ -103,6 +109,33 @@ int main(int argc, char **argv) {
         self.assertEqual(profile('NeoMe', drive), f'0 1 {self.root}')
         self.assertEqual(profile('neo98-host', drive), f'0 1 {self.root}')
 
+    def test_finder_requires_xp_and_legacy_is_explicit(self):
+        def select(*args):
+            return subprocess.check_output([self.launcher, '--select', *args], text=True,
+                                           env=dict(os.environ, HOME=str(self.home)))
+
+        def fixture(root, paths):
+            for name in paths:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+
+        common = ('C/.neo98-setup.json', 'C/WINDOWS/explorer.exe', 'C/WINDOWS/system32/ntdll.dll')
+        fixture(self.root, (*common, 'Runtime/WINDOWS/SYSTEM.DAT', 'C.registry'))
+        xp = self.home / 'neoXP-standalone'
+        self.assertEqual(select(), f'1 1 0 {xp}')
+        self.assertEqual(select('--machine', self.root), f'0 0 1 {self.root}')
+        fixture(xp, (*common, 'C/WINDOWS/system32/config/software', 'C/WINDOWS/system32/config/system'))
+        self.assertEqual(select(), f'1 1 0 {xp}')
+        fixture(xp, ('C/.neoxp-standalone',))
+        self.assertEqual(select(), f'1 1 1 {xp}')
+        self.assertEqual(select('-psn_0_1234', '-NSDocumentRevisionsDebugMode', 'YES'), f'1 1 1 {xp}')
+        self.assertEqual(select('--machine', xp), f'0 1 1 {xp}')
+        fixture(xp, ('Runtime/WINDOWS/SYSTEM.DAT', 'C.registry'))
+        self.assertEqual(select(), f'1 1 0 {xp}')
+        (xp / 'C/.neoxp-standalone').unlink()
+        self.assertEqual(select(), f'1 1 0 {xp}')
+
     def test_explicit_standalone_profile(self):
         def ready():
             return subprocess.check_output([self.launcher, '--ready', self.root], text=True) == '1'
@@ -117,7 +150,7 @@ int main(int argc, char **argv) {
         self.assertFalse(ready())
         (drive / 'WINDOWS/system32/config/system').touch()
         self.assertTrue(ready())
-        # Settings must not turn an explicit standalone launch into the default desktop.
+        # The compatibility settings picker cannot switch to an XP-only drive.
         for item in (self.root, drive):
             self.assertEqual(subprocess.check_output([self.launcher, '--profile', item], text=True), '0 0 ')
         (self.root / 'C.registry').touch()

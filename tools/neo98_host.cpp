@@ -1264,7 +1264,7 @@ static int OpenWithoutMachine(int argc, char **argv)
     HostGameMenu::Alert("Game machine not started", "The host " + line[0] + " could not be started.");
     return LaunchEnds(11);
 }
-static std::vector<std::string> AppCommandLine(int argc, char **argv, std::string &machine)
+static std::vector<std::string> AppCommandLine(int argc, char **argv, std::string &machine, bool xp_desktop)
 {
     std::vector<std::string> given(argv + 1, argv + argc), rest;
     bool letters[26] = {}, cdrom = false, want_seamless = false;
@@ -1313,7 +1313,7 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
     const std::string tree = game ? HostSettings::DriveC(settings.game_source) :
                              native_xp && !xp_only ? machine + "/Runtime" : drive_c;
     std::vector<std::string> line{argv[0], "-", "C:\\WINDOWS\\FONTS\\VGAFIX.FON",
-                                  "--exe", xp_only ? "C:\\WINDOWS\\system32\\notepad.exe" : "C:\\WINDOWS\\EXPLORER.EXE", "--quiet",
+                                  "--exe", xp_only && !xp_desktop ? "C:\\WINDOWS\\system32\\notepad.exe" : "C:\\WINDOWS\\EXPLORER.EXE", "--quiet",
                                   "--system-tree", tree, "--drive-c", drive_c,
                                   "--scale", std::to_string(settings.scale),
                                   "--crash-report-dir", HostSettings::LogDirectory() + "/crash-reports",
@@ -1336,8 +1336,9 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
     if (!settings.microphone) line.push_back("--no-microphone");
     line.insert(line.end(), {"--net-listen", settings.net_listen});
     if (settings.pause_unfocused) line.push_back("--pause-unfocused");
-    // A game machine starts its game in place of the shell.
-    if (!settings.game_program.empty()) {
+    // A game machine starts its game in place of the shell. Ignore a
+    // leftover game program in the regular XP desktop's preferences.
+    if (!settings.game_program.empty() && (!xp_desktop || game)) {
         line.push_back("--exe");
         line.push_back(settings.game_program);
         if (!settings.game_arguments.empty()) {
@@ -1375,9 +1376,10 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
 // Another host runs the machine on this drive C: (tools/host_single.h): Win98
 // does not start twice from one disk. The window of that host comes to the
 // front, a program this start was asked for goes to it, and this start ends.
-// Explorer without a command line is the start of the machine itself and
-// hands nothing over.
-static int HandToRunningHost(const std::string &folder, long owner, int argc, char **argv, int first_option)
+// Normally Explorer just brings the machine to the front. An XP-only
+// session may have started a single application without a shell.
+static int HandToRunningHost(const std::string &folder, long owner, int argc, char **argv, int first_option,
+                             bool xp_desktop = false)
 {
     // `games`: programs that are to run as game machines (--game-machine-open,
     // the entry of the Finder); the owner makes and starts them.
@@ -1391,6 +1393,7 @@ static int HandToRunningHost(const std::string &folder, long owner, int argc, ch
     }
     // An XP-only drive may already be running just an application.
     // Let the owner start Explorer if the desktop isn't present yet.
+    if (xp_desktop && !exe) exe = "C:\\WINDOWS\\EXPLORER.EXE";
     if (exe && (command || strcasecmp(exe, "C:\\WINDOWS\\EXPLORER.EXE") ||
                 (native_xp && HostXP::Standalone(folder)))) {
         // A guest path goes as it is, a file of this Mac by its full path.
@@ -1722,15 +1725,13 @@ int main(int real_argc, char **real_argv)
         return 1;
     }
     native_xp = HostXP::NativeHost();
+    const auto xp_launch = native_xp ? HostXP::Select(HostSettings::Home(), real_argc, real_argv) : HostXP::Launch{};
     X86::Application::xp_compatibility = native_xp;
     const bool neo_me = executable == "NeoMe";
     if (neo_me || native_xp) {
         const auto home = HostSettings::Home();
         std::string profile = native_xp ? "neoXP" : "NeoMe";
-        if (native_xp)
-            for (int i = 1; i + 1 < real_argc; ++i)
-                if (!strcmp(real_argv[i], "--machine") && HostXP::Standalone(HostSettings::DriveC(real_argv[i+1])))
-                    profile = "neoXP-standalone";
+        if (native_xp && xp_launch.StandaloneProfile()) profile = "neoXP-standalone";
         setenv("NEO98_SETTINGS_DIR", (home + "/Library/Application Support/" + profile).c_str(), 0);
         setenv("NEO98_LOG_DIR", (home + "/Library/Logs/" + profile).c_str(), 0);
     }
@@ -1744,12 +1745,14 @@ int main(int real_argc, char **real_argv)
         setenv("NEO98_DOSBOX_CORE", core.c_str(), 1);
     if (HostSettings::AppMode(real_argc, real_argv)) {
         if (real_argc > 1 && (!strcmp(real_argv[1], "--help") || !strcmp(real_argv[1], "-h"))) {
-            printf("%s: without arguments, starts the machine from %s.\n"
-                   "Options: --machine FOLDER --exe GUESTPATH --command LINE --scale N --desktop WxH --seamless --fullscreen --offline --net-listen ADDRESS\n"
-                   "          --drive X=FOLDER --cdrom PATH --registry FILE --clock FILE --host-clock\n",
-                   executable.string().c_str(), HostSettings::File().c_str());
             if (native_xp)
-                puts("Standalone XP profiles start Notepad by default. Use --machine FOLDER --exe GUESTPATH to choose a program.");
+                puts("neoXP opens XP Explorer from ~/neoXP-standalone. Import the XP drive with tools/import_xp.py --xp-only.");
+            else
+                printf("%s: without arguments, starts the machine from %s.\n", executable.string().c_str(), HostSettings::File().c_str());
+            printf("Options: --machine FOLDER --exe GUESTPATH --command LINE --scale N --desktop WxH --seamless --fullscreen --offline --net-listen ADDRESS\n"
+                   "          --drive X=FOLDER --cdrom PATH --registry FILE --clock FILE --host-clock\n");
+            if (native_xp)
+                puts("An explicit --machine FOLDER on an XP-only drive starts Notepad unless you supply --exe GUESTPATH.");
             else
                 printf("Game machines: --game-machine NAME|FOLDER, --game-machine-create PROGRAM [--game-machine-name NAME]\n"
                    "          [--game-machine-arguments TEXT], --game-machine-list, --game-machine-delete NAME,\n"
@@ -1762,7 +1765,7 @@ int main(int real_argc, char **real_argv)
         if (const int code = HostUpdate::Command(real_argc, real_argv, HostMachineState::Engines()); code >= 0) return code;
         HostSettings::Load(settings);
         if (native_xp) {
-            if (settings.machine.empty()) settings.machine = HostSettings::Home() + "/neoXP";
+            settings.machine = xp_launch.machine;
             settings.online = false;
             settings.microphone = false;
         }
@@ -1772,6 +1775,14 @@ int main(int real_argc, char **real_argv)
         // A prepared update goes in before anything of this version runs and
         // before the launch is read: the new version gets its events.
         HostUpdate::AtStart(real_argc, real_argv, HostMachineState::Engines(), settings.machine);
+        if (native_xp && !xp_launch.Valid()) {
+            // The Finder launch has not initialized Cocoa yet. Alert needs
+            // a video driver to display the setup instructions.
+            StartVideo();
+            HostGameMenu::Alert("neoXP", "Missing or incomplete XP profile in " + settings.machine +
+                               ". Import an XP-only drive with python3 tools/import_xp.py --xp-only.");
+            return 11;
+        }
         // --game-machine NAME|FOLDER: this host is the game machine. From
         // here on its settings are the settings.ini in its folder, and its
         // log and crash reports have a folder of their own.
@@ -1828,14 +1839,14 @@ int main(int real_argc, char **real_argv)
                                                                     : HostGameMachine::Layer(game_machine_folder);
             if (!other && (HostSettings::Ready(wanted) || !game_machine_folder.empty()) &&
                 HostSingle::Acquire(locked, owner) == HostSingle::Result::Running)
-                return HandToRunningHost(locked, owner, real_argc, real_argv, 1);
+                return HandToRunningHost(locked, owner, real_argc, real_argv, 1, xp_launch.desktop);
         }
         const bool logged = HostSettings::RedirectLog();
         // The states of a game machine : this host holds
         // its lock and has opened none of its layers yet.
         if (!game_machine_folder.empty()) StartStates(real_argc, real_argv);
         std::string machine = settings.machine;
-        app_line = AppCommandLine(real_argc, real_argv, machine);
+        app_line = AppCommandLine(real_argc, real_argv, machine, xp_launch.desktop);
         printf("NEO98 HOST app settings=%s machine=%s log=%s\n", HostSettings::File().c_str(),
                machine.empty() ? "-" : machine.c_str(), logged ? HostSettings::LogDirectory().c_str() : "stdout");
         // What the start found out before the log was there.
@@ -1849,11 +1860,6 @@ int main(int real_argc, char **real_argv)
         // restart (HostGameMachine::LauncherProgram).
         if (!game_machine_folder.empty() && HostGameMachine::LauncherCurrent(game_machine_folder, restart_program))
             restart_program = HostGameMachine::LauncherProgram(game_machine_folder);
-        if (native_xp && !HostXP::Ready(machine)) {
-            HostGameMenu::Alert("neoXP", "Incomplete XP profile in " + machine +
-                               ". Use tools/import_xp.py for the desktop or --xp-only for standalone applications.");
-            return 11;
-        }
         if (native_xp && !HostXP::Standalone(HostSettings::DriveC(machine)) && !HostXP::HasControlPanels(machine))
             printf("NEO98 HOST neoXP control panels require the installed XP SYSTEM32 control.exe and rundll32.exe\n");
         if (game_machine_folder.empty() && !HostSettings::Ready(machine)) {
@@ -2203,7 +2209,7 @@ int main(int real_argc, char **real_argv)
     }
     const bool windows_start =
         tree_options.exe && !command && !strcasecmp(tree_options.exe, "C:\\WINDOWS\\EXPLORER.EXE");
-    if (windows_start) {
+    if (windows_start && !XpRuntime::standalone) {
         std::vector<unsigned char> ini;
         if (SystemTreeHost::ReadGuest("C:\\WINDOWS\\SYSTEM.INI", ini)) {
             const std::string text(ini.begin(), ini.end());
@@ -2618,11 +2624,10 @@ int main(int real_argc, char **real_argv)
         fprintf(stderr, "start failed: %s\n", a->Error());
         return 4;
     } else if (windows_start) {
-        // MSGSRV32 : after the logon the sound of the scheme's
-        // "SystemStart" begins, then the shell of SYSTEM.INI is started. A
-        // machine out of a saved state did not start, it goes on.
+        // Both desktops have a SystemStart alias. Only the 9x session
+        // uses the logon provider configured by SYSTEM.INI.
         a->PlayStartupSound();
-        a->LogonAtStart();
+        if (!XpRuntime::standalone) a->LogonAtStart();
     }
     }
     // NEO98_HOST_TRACE_EIP="ADDR[=REG+OFF,...];..." prints the registers each
@@ -4411,7 +4416,8 @@ int main(int real_argc, char **real_argv)
             if (HostSetup::TakeMachineChoice(folder, restart)) {
                 if (app_mode) {
                     settings.machine = folder;
-                    RemoveOption("--machine");
+                    if (native_xp) SetOption("--machine", folder);
+                    else RemoveOption("--machine");
                     remember();
                     printf("NEO98 HOST machine %s ready=%d restart=%d\n", folder.c_str(),
                            HostSettings::Ready(folder) ? 1 : 0, restart ? 1 : 0);
@@ -5092,9 +5098,10 @@ int main(int real_argc, char **real_argv)
     // (Sound::Mixer::Beat).
     while (running) {
         Sound::Shared().Beat();
-        // XP-only desktops don't need the companion hardware tray program
-        // or its 9x drivers installed into the imported Windows folders.
-        hardware.Pump(*a,game_machine_folder.empty() && !XpRuntime::standalone);
+        // The 9x tray helper attaches every removable Mac volume, which
+        // can run a mounted installation CD's AutoRun at desktop startup.
+        // In neoXP only attach discs chosen in Machine or with --cdrom.
+        hardware.Pump(*a,game_machine_folder.empty() && !native_xp);
 #ifdef NEO98_WITH_HOST_MEDIA
         media.Pump();
         // Kodi's window is recorded while the guest shows it somewhere.

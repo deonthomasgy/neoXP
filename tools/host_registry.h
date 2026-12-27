@@ -87,13 +87,16 @@ inline bool Start(FILE *output = stdout, bool xp_profile = false, bool xp_only =
                     const char *shell = xp_only ? "C:\\WINDOWS\\system32\\SHELL32.DLL" :
                                                   "C:\\WINDOWS\\SYSTEM\\SHELL32.DLL";
                     nt.display = nt.display && image(XpDisplay::panel) && image(XpDisplay::theme) && image(shell);
-                    if (nt.display && ReadGuestFile(session,"C:\\Documents and Settings\\Default User\\NTUSER.DAT",file)) {
+                    if ((nt.display || xp_only) && ReadGuestFile(session,"C:\\Documents and Settings\\Default User\\NTUSER.DAT",file)) {
                         const HostXpRegistry::Hive hive(file);
+                        if (xp_only) HostXpRegistry::SessionSounds(hive,nt);
                         const auto appearance = hive.child(hive.child(hive.root,"Control Panel"),"Appearance");
                         const auto data = hive.value(hive.child(appearance,"Schemes"),"Windows Classic",3);
                         if (data.n == sizeof nt.classic && data.dword(0) == 2)
                             memcpy(nt.classic,data.p,sizeof nt.classic);
                     }
+                    if (xp_only && ReadGuestFile(session,"C:\\Documents and Settings\\Administrator\\NTUSER.DAT",file))
+                        HostXpRegistry::SessionSounds(HostXpRegistry::Hive(file),nt);
                     hives.nt = &nt;
                     XpNt::version = nt.version;
                     fprintf(output,"neoXP NT registry: version %u.%u.%u SP%u, %u settings\n",

@@ -4,13 +4,15 @@
 
 neoXP runs 32-bit Windows XP programs on Apple silicon. The host is a native ARM64 macOS app. FEX translates x86 instructions to ARM64 as programs run. The host implements a subset of Win32 and NT services in user space. It starts offline, without booting a PC, the XP kernel or its drivers. The native app runs without QEMU, an ISO or a mounted disk image.
 
-| Profile | What opens | Required files |
-| --- | --- | --- |
-| Standalone | An individual program. Notepad opens by default. Calculator and the Service Controller also run. | An extracted XP installation only |
-| Standalone desktop preview | XP Explorer with Luna, Start, the taskbar, folder windows, System Properties and Display Properties. Shares the standalone applications' drive. | The same extracted XP installation only |
-| Desktop | XP Explorer, the two-column Start menu, the taskbar and a desktop with shortcuts | An extracted XP installation and a local Windows Me compatibility layer |
+Double-click **neoXP** to open the XP-only desktop in `~/neoXP-standalone`. The regular icon and the optional **neoXP Standalone** shortcut now open the same profile.
 
-Both profiles have been tested with **32-bit English Windows XP Professional SP3**. Compatibility varies by program. The regular desktop uses the installed XP Explorer, Control Panel launchers, System Properties and Display Properties. On that profile the Background page, several shell libraries and some controls still rely on Windows Me. If the XP display components are unavailable, neoXP uses the compatibility display applet.
+| Launch | What opens | Required files |
+| --- | --- | --- |
+| Regular app | XP Explorer with Luna, Start, the taskbar, folder windows, System Properties and Display Properties | An extracted XP installation |
+| Explicit XP-only `--machine` | Notepad, or the program named with `--exe` | The same extracted XP installation |
+| Explicit compatibility `--machine` | The older desktop with XP Explorer and Me shell libraries | An extracted XP installation and a local Windows Me compatibility layer |
+
+Both profiles have been tested with **32-bit English Windows XP Professional SP3**. Compatibility varies by program. The regular app requires a marked XP-only profile with the installed NT hives. It ignores saved compatibility machine paths and stops if the XP profile is missing or incomplete. The older drive, settings and registry journal stay separate.
 
 ## Build on macOS
 
@@ -26,12 +28,20 @@ python3 tools/mac_app.py app
 
 The build creates a locally signed `build/neoXP.app`. Use `python3 tools/mac_app.py dmg` to package it. The normal app contains no QEMU executable, PC firmware, Microsoft files or product keys.
 
-## Standalone applications
+## Start the XP desktop
 
-Use a powered-off raw disk with one NTFS installation of XP. Close the setup VM before importing. With the disk at `~/neoXP/WindowsXP.raw`, run the following in the source directory.
+Use a powered-off raw disk with one NTFS installation of XP. Close the setup VM before importing. With the disk at `~/neoXP/WindowsXP.raw`, run the following in the source directory. Skip the import if you already have an XP-only profile.
 
 ```sh
 python3 tools/import_xp.py --xp-only
+open build/neoXP.app
+```
+
+Install the built app in `/Applications` for regular use. If another XP application is already running, use `open -n /Applications/neoXP.app` to request Explorer in that same session.
+
+## Standalone applications
+
+```sh
 open -n build/neoXP.app --args --machine "$HOME/neoXP-standalone"
 open -n build/neoXP.app --args --machine "$HOME/neoXP-standalone" --exe 'C:\WINDOWS\system32\calc.exe'
 ```
@@ -51,7 +61,7 @@ Notepad supports opening, editing and saving small ANSI text files, Find and Rep
 
 ## Standalone desktop preview
 
-With the standalone profile imported and the native app in `/Applications`, run this once to create the Finder shortcut.
+Open **neoXP** in Applications. You can also create a separate Finder shortcut, for example to keep it beside the application shortcuts.
 
 ```sh
 python3 tools/xp_shortcuts.py --desktop
@@ -66,13 +76,16 @@ open -n /Applications/neoXP.app --args --machine "$HOME/neoXP-standalone" --exe 
 
 Explorer loads XP's own `shell32.dll`, `shlwapi.dll`, `comctl32.dll`, `browseui.dll`, `shdocvw.dll` and `msvcrt.dll` from System32. The XP-only profile needs no Windows Me installation.
 
+- Choose **My Computer → Help → About Windows** or enter `winver` in **Start → Run**. XP's own shell displays the version and service pack. The license link appears as plain text.
 - Open **My Computer → Local Disk (C:)** to browse the extracted installation.
 - Open **Start → All Programs → Games → Minesweeper** or use the Calculator, Minesweeper and Notepad pins. XP's own shell merges shared and personal shortcuts and opens the installed links. The Pinball executable opens and closes, though full gameplay and audio are untested.
 - Choose **Start → Run** and enter `calc`, `winmine`, `notepad`, `pinball`, `sysdm.cpl` or `desk.cpl`. XP handles command lookup and error messages. The host currently accepts a limited set of guest programs.
 - Right-click **My Computer → Properties** to check the XP edition, service pack and virtual hardware.
 - Right-click the desktop and select **Properties**. Choose **Desktop** to preview a wallpaper such as **Autumn** and click **OK**. XP's installed image libraries handle JPEG wallpapers. Choose **Settings** to change the resolution and confirm the change to keep it.
 
-All Programs lists the installed shortcuts, including programs that cannot run yet. My Pictures and My Music use icons when thumbnails are unavailable. Folder navigation, Control Panel, networking and some desktop commands remain incomplete. Save your work and quit neoXP with **Command–Q**. Opening the regular app directly starts the separate compatibility desktop.
+All Programs lists the installed shortcuts, including programs that cannot run yet. My Pictures and My Music use icons when thumbnails are unavailable. Folder navigation, Control Panel, networking and some desktop commands remain incomplete. Save your work and quit neoXP with **Command–Q**.
+
+The host reads the XP shell mapping from the SOFTWARE hive and the startup and shutdown sound selections from XP's local user hives. It supports WAV files in the guest's `Windows\Media` folder. Discs mounted by macOS stay outside the guest until you select **Machine → Mount ISO or folder as CD-ROM** or use `--cdrom`.
 
 ## Compatibility desktop
 
@@ -80,8 +93,10 @@ Use your own installed 32-bit English XP Professional SP3 disk and your own [Neo
 
 ```sh
 python3 tools/import_xp.py --disk "$HOME/neoXP/WindowsXP.raw" --support "$HOME/NeoMe/C"
-open build/neoXP.app
+open -n build/neoXP.app --args --machine "$HOME/neoXP"
 ```
+
+Only this explicit profile uses Me for several shell libraries, the Background page and some controls. Its Help menu can identify the compatibility shell as Windows Me.
 
 The importer mounts the disk read-only, checks the Windows files, copies the installation, then ejects the disk. It omits paging, hibernation, system restore data and the legacy IO.SYS and MSDOS.SYS entries. It refuses to replace an existing profile. To use a different machine folder, pass `--root FOLDER` to the importer and `--machine FOLDER` to the native executable.
 

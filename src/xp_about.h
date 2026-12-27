@@ -7,7 +7,18 @@
 
 namespace XpAbout {
 inline constexpr unsigned Procedure = 0x71000063, Dialog = 14352, Banner = 131,
-                          BannerControl = 0x7ffe, IconControl = 12297;
+                          BannerControl = 0x7ffe, IconControl = 12297, LicenseControl = 13586;
+
+// The English XP SHELL32 template uses one bare anchor. Preserve the
+// localized text and spacing when displaying it in a plain static control.
+inline void LicenseLabel(char *text)
+{
+    char *start = strstr(text, "<A>");
+    char *end = start ? strstr(start + 3, "</A>") : nullptr;
+    if (!end) return;
+    memmove(end, end + 4, strlen(end + 4) + 1);
+    memmove(start, start + 3, strlen(start + 3) + 1);
+}
 
 // Bound the image size before GDI creates a bitmap from the optional
 // banner. The XP shell stores it as a 413 x 72 indexed DIB.

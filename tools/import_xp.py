@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Import a powered-off Windows XP disk into a new native compatibility profile."""
+"""Import a powered-off Windows XP disk. Use --xp-only for the regular neoXP desktop."""
 from __future__ import annotations
 
 import argparse
@@ -240,7 +240,7 @@ def import_xp(disk, root, support=None, *, xp_only=False):
             metadata = {'name': 'Windows XP applications', 'os_version': '5.1', 'format': 1}
             (drive / '.neo98-setup.json').write_text(json.dumps(metadata, indent=2) + '\n')
             drive.rename(root / 'C')
-        print(f'Imported the standalone Windows XP applications profile into {root / "C"}')
+        print(f'Imported the XP-only desktop and application profile into {root / "C"}')
         return
     if support is None:
         raise RuntimeError('The compatibility desktop requires a NeoMe support folder.')
@@ -298,7 +298,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, help='new profile directory (default ~/neoXP or ~/neoXP-standalone)')
     parser.add_argument('--xp-only', action='store_true',
-                        help='import just XP for standalone programs, without desktop compatibility files')
+                        help='import the XP-only desktop and applications used by the regular app')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--disk', type=Path)
     mode.add_argument('--repair', action='store_true',

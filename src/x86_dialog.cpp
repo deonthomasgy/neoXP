@@ -468,6 +468,18 @@ unsigned Application::CreateDialogTemplate(const unsigned char *data, unsigned l
             type = "STATIC";
             item.style &= ~0x10000u;
         }
+        // XP Explorer and WINVER run SHELL32's own About procedure. The
+        // template may come from the service pack resource module.
+        if (XpRuntime::standalone && xp_compatibility && item.id == XpAbout::LicenseControl &&
+            type && !strcmp(type, "SysLink") && !User::FindClassAtom(type)) {
+            const unsigned source = ModuleIndex(instance);
+            if (source != ModuleCapacity && (source == FindModule("C:\\WINDOWS\\system32\\shell32.dll") ||
+                                             source == FindModule("C:\\WINDOWS\\system32\\xpsp1res.dll"))) {
+                type = "STATIC";
+                item.style &= ~0x10000u;
+                XpAbout::LicenseLabel(item.title);
+            }
+        }
         // XP's Advanced Display page ends with a Help Center link.
         // Native COMCTL has no SysLink. Retain the guidance as text
         // without offering an unavailable Help Center action.

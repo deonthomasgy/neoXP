@@ -9,6 +9,7 @@ namespace XpCompat
 {
 inline constexpr char Rundll[] = "C:\\WINDOWS\\system32\\rundll32.exe";
 inline constexpr char Control[] = "C:\\WINDOWS\\system32\\control.exe";
+inline constexpr char Winver[] = "C:\\WINDOWS\\system32\\winver.exe";
 inline constexpr char Pinball[] = "C:\\Program Files\\Windows NT\\Pinball\\PINBALL.EXE";
 
 // Only the Windows helpers and their short command names are aliases.
@@ -83,7 +84,7 @@ inline bool Notepad(const char *path)
 // directly from Explorer. All paths are resolved on the mounted drive.
 inline bool DesktopProgram(const char *path)
 {
-    return path && (Notepad(path) || !strcasecmp(path,Pinball) ||
+    return path && (Notepad(path) || !strcasecmp(path,Pinball) || !strcasecmp(path,Winver) ||
                     !strcasecmp(path,"C:\\WINDOWS\\system32\\calc.exe") ||
                     !strcasecmp(path,"C:\\WINDOWS\\system32\\winmine.exe"));
 }

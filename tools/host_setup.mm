@@ -1071,7 +1071,7 @@ void ShowPreferences(const Info &info)
         NSTextField *body = Label(view, Text(text), NSMakeRect(24, 92, w - 48, h - 146), 12);
         body.selectable = YES;
         Label(view,
-              XpRuntime::standalone ? @"The standalone desktop and apps share an XP-only drive. Open neoXP directly to use the compatibility desktop." :
+              XpRuntime::standalone ? @"The desktop and apps share this XP-only drive. Open neoXP to start Windows XP Explorer." :
               xp ? @"Choose an imported neoXP folder to switch desktops after a restart. The Windows Me compatibility files are in Runtime."
                  : @"Change drives, CD-ROM, scale and networking in the menu bar. Settings are saved here. "
                     @"A new machine folder takes effect after restarting the machine.",

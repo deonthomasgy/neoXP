@@ -344,7 +344,8 @@ const Application::Arm64SystemModule *Application::FindArm64SystemModule(const c
 bool Application::XpShellClient()
 {
     if (!XpRuntime::standalone || !xp_compatibility || Arm64Process()) return false;
-    return Same(modules[0].path,"C:\\WINDOWS\\explorer.exe") ||
+    // WINVER is a second entry point to the shell's About Windows dialog.
+    return Same(modules[0].path,"C:\\WINDOWS\\explorer.exe") || Same(modules[0].path,XpCompat::Winver) ||
            (XpCompat::Launcher(modules[0].path) &&
             (FindModule(XpDisplay::panel) != Missing ||
              FindModule("C:\\WINDOWS\\system32\\sysdm.cpl") != Missing));

@@ -4,6 +4,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -16,7 +17,71 @@ EXPLORER = r'C:\WINDOWS\explorer.exe'
 GUEST = {'SciCalc': CALC, 'Notepad': NOTEPAD, 'Shell_TrayWnd': EXPLORER}
 
 
-def pair(host, machine, first, second):
+def finder(host, machine, *, missing=False):
+    """No app arguments, no settings overrides and an obsolete saved machine."""
+    home = machine.parent
+    legacy = home / 'neoXP'
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('NEO98_', 'NEOXP_'))}
+    env.update(HOME=str(home), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
+               NEO98_HOST_DEADLINE='24')
+    if missing:
+        for name in ('C/.neo98-setup.json', 'C/WINDOWS/explorer.exe', 'C/WINDOWS/system32/ntdll.dll',
+                     'Runtime/WINDOWS/SYSTEM.DAT', 'C.registry'):
+            path = legacy / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        for profile in (legacy, machine):
+            settings = home / 'Library/Application Support' / profile.name / 'settings.ini'
+            settings.parent.mkdir(parents=True)
+            settings.write_text(f'machine={legacy}\ndesktop=1024x768\ngame.program={NOTEPAD}\n')
+        result = subprocess.run([host], env=env, cwd=home, capture_output=True, timeout=12)
+        if result.returncode != 11 or b'--xp-only' not in result.stdout or b'drive C:' in result.stdout:
+            raise AssertionError('Missing XP drive did not stop before opening the legacy desktop')
+        print('PASS missing XP drive cannot fall back to the compatibility desktop', flush=True)
+        return
+
+    # Changing the 9x boot shell on this private clone must not redirect XP.
+    ini = machine / 'C/WINDOWS/SYSTEM.INI'
+    if ini.resolve() != ini:
+        raise ValueError('Unexpected SYSTEM.INI link')
+    ini.write_bytes(b'[boot]\r\nshell=notepad.exe\r\n')
+    steps = ['0:wait=Shell_TrayWnd', '2.5:dblclick=34,257', '3:wait=CabinetWClass|My Computer',
+             '4.5:tops=1', '5:click=263,71', '5.8:click=289,135', '6.3:wait=#32770|About Windows',
+             '7:tops=2', '8:key=1b', '9:tops=1', '10:menu=quit']
+    env['NEO98_HOST_INPUT'] = ';'.join(steps)
+    result = subprocess.run([host], env=env, cwd=home, capture_output=True, timeout=30)
+    log = result.stdout.decode(errors='replace')
+    expected = (f'drive C: {machine}/C', f'settings={home}/Library/Application Support/{machine.name}/settings.ini',
+                'registry starts from XP SYSTEM and SOFTWARE', 'neoXP XP-only data loaded',
+                'neoXP visual style: Windows XP (Luna Blue)', r'DLL mapped C:\WINDOWS\system32\shell32.dll ',
+                'title=Version 5.1 (Build 2600', 'Service Pack 3)', 'End-User License Agreement',
+                'menu-script quit ok')
+    invalid = ('CRASHREPORT', 'FAULT BOX', 'Unimplemented API', 'EXCEPTION c0000005', 'NEO98 HOST failed',
+               'Windows Me', 'Windows Millennium', 'Windows 98', 'NeoMe', '<A>', '</A>',
+               'SYSTEM.INI [boot]', 'DLL mapped C:\\WINDOWS\\SYSTEM\\', r'\WINDOWS\NEO98HW.EXE',
+               'class=AutoRunMain')
+    missing = [s for s in expected if s not in log]
+    found = [s for s in invalid if s.lower() in log.lower()]
+    if result.returncode or missing or found:
+        raise AssertionError(f'XP launch exited {result.returncode}, missing {missing}, unexpected {found}')
+    sound = machine / 'C/WINDOWS/Media/Windows XP Startup.wav'
+    if not re.search(r'SOUND session name=SystemStart file=C:\\WINDOWS\\Media\\Windows XP Startup\.wav '
+                     rf'bytes={sound.stat().st_size} wait=0 result=0', log, re.I):
+        raise AssertionError('Expected the installed XP startup sound on the stock SP3 profile')
+    frames = tops(log)
+    if len(frames) != 3:
+        raise AssertionError('Missing XP desktop or dialog snapshots')
+    for frame, klass, title in zip(frames, ('CabinetWClass', '#32770', 'CabinetWClass'),
+                                   ('My Computer', 'About Windows', 'My Computer'), strict=True):
+        active = window(frame, klass)
+        if not active or not active['visible'] or active['title'] != title or frame['foreground'] != active['id']:
+            raise AssertionError(f'Expected focus on {title}')
+    if window(frames[-1], '#32770') or (legacy / 'C.registry').stat().st_size:
+        raise AssertionError('About Windows did not close or a legacy registry was modified')
+    print('PASS regular app, XP startup sound, My Computer > Help > About Windows and Escape', flush=True)
+
+
+def pair(host, machine, first, second, *, regular_app=False):
     ready = machine / 'ready.bmp'
     ready.unlink(missing_ok=True)
     steps = [f'0:wait={first}', f'0.6:shot={ready}', f'1:wait={second}', '2:tops=1']
@@ -25,7 +90,7 @@ def pair(host, machine, first, second):
     steps.extend([f'2.4:close={close}', f'3:wait={remaining}', '3.5:tops=1'])
     steps.append('5:menu=quit')
     env = {k: v for k, v in os.environ.items() if not k.startswith(('NEO98_', 'NEOXP_'))}
-    env.update(SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
+    env.update(HOME=str(machine.parent), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_SETTINGS_DIR=str(machine / 'settings'), NEO98_LOG_DIR=str(machine / 'logs'),
                NEO98_HOST_DEADLINE='24')
     base = [host, '--machine', machine]
@@ -42,8 +107,9 @@ def pair(host, machine, first, second):
             if not ready.is_file():
                 raise AssertionError(f'{first} did not start in the standalone profile')
             guest = GUEST[second]
-            request = subprocess.run([*base, '--exe', guest], env=env, cwd=machine, capture_output=True, timeout=10)
-            if request.returncode or ('handed over: open ' + guest).encode() not in request.stdout:
+            launch = [host] if regular_app else [*base, '--exe', guest]
+            request = subprocess.run(launch, env=env, cwd=machine, capture_output=True, timeout=10)
+            if request.returncode or ('handed over: open ' + guest).lower().encode() not in request.stdout.lower():
                 raise AssertionError('Second launch failed to hand the program to the first process')
             process.wait(timeout=28)
         finally:
@@ -62,22 +128,30 @@ def pair(host, machine, first, second):
     if (len(frames) != 2 or window(frames[1], closing) or
             not (window(frames[1], remaining) or {}).get('visible')):
         raise AssertionError(f'Closing {closing} did not leave {remaining} running')
-    print(f'PASS {first} then {second} in one XP-only profile', flush=True)
+    source = 'regular app' if regular_app else second
+    print(f'PASS {first} then {source} in one XP-only profile', flush=True)
 
 
 def exercise(root, host):
     if host.name != 'neoXP' or (host.parent / 'qemu-system-i386').exists():
         raise ValueError('Specify the native neoXP executable')
+    resources = host.parent.parent / 'Resources'
+    if any((resources / path).exists() for path in ('NEO98HW.EXE', 'NEO98CAP.DRV', 'setup/tools/setup_win98.py')):
+        raise AssertionError('Unexpected 9x tray, driver or setup files in the XP bundle')
     if (root / 'C').is_symlink() or not (root / 'C/.neoxp-standalone').is_file():
         raise ValueError('Expected a standalone profile')
     with tempfile.TemporaryDirectory(prefix='neoxp-shared-') as folder:
-        machine = Path(folder).resolve()
+        machine = Path(folder).resolve() / 'neoXP-standalone'
+        finder(host, machine, missing=True)
+        machine.mkdir()
         subprocess.run(['cp', '-cR', root / 'C', machine], check=True)
         before = hive_digests(machine / 'C')
+        finder(host, machine)
         pair(host, machine, 'Notepad', 'SciCalc')
         pair(host, machine, 'SciCalc', 'Notepad')
         pair(host, machine, 'Shell_TrayWnd', 'Notepad')
         pair(host, machine, 'Notepad', 'Shell_TrayWnd')
+        pair(host, machine, 'Notepad', 'Shell_TrayWnd', regular_app=True)
         if before != hive_digests(machine / 'C') or (machine / 'Runtime').exists():
             raise AssertionError('Standalone profile changed its NT hives or added a runtime layer')
 

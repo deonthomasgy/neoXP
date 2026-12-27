@@ -623,6 +623,10 @@ class Import
             XpShellDefaults();
             if (input.nt) {
                 if (nt_only) {
+                    if (input.nt->startup[0])
+                        PutText(1,Text(".DEFAULT\\AppEvents\\Schemes\\Apps\\.Default\\SystemStart\\.Current"),"",Text(input.nt->startup));
+                    if (input.nt->shutdown[0])
+                        PutText(1,Text(".DEFAULT\\AppEvents\\Schemes\\Apps\\.Default\\SystemExit\\.Current"),"",Text(input.nt->shutdown));
                     for (unsigned i=0; i<input.nt->shell_count; ++i) {
                         const auto &entry = input.nt->shell[i];
                         if (!entry.name)
