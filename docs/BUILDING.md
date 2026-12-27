@@ -81,9 +81,15 @@ python3 tools/test_release_smoke.py --source build/win98-c --program NOTEPAD.EXE
 
 `python3 tools/test_public.py` runs every test that needs no Windows
 installation, a few at a time, and prints one table. This is what CI runs on
-Linux x64 and macOS. Tests that need drive C: are listed as NEEDS-WIN98
-instead of failing. `tools/public_tests.json` lists the tests known to fail on
-each platform; the run fails only on other failures.
+Linux x64 and macOS. Tests that need a Windows 98 drive report `NEEDS-WIN98`.
+Tests that use an installed XP profile report `NEEDS-XP` after the runner
+checks that their modules load and their command lines accept the profile
+and host options. Import or command-line failures fail the run. Synthetic XP
+tests run in full. `tools/public_tests.json` lists known failures per platform.
+
+Run `build/analysis-venv/bin/python tools/check_xp_desktop.py --jobs 4` on the
+Mac with a built neoXP app and an extracted XP-only profile to exercise the
+[desktop plan](XP-DESKTOP-PLAN.md) on temporary copies of that installation.
 
 Tests that start Windows programs need an installed Windows in
 `build/win98-c` (or the folder in `NEO98_WIN98_ROOT`). They work on a private
@@ -158,6 +164,7 @@ On Ubuntu:
 
 ```sh
 sudo apt install git make clang-18 llvm-18 lld-18 libsdl2-dev libgtk-3-dev \
+    libclang-rt-18-dev python3-gi dbus-daemon \
     cmake python3-venv pkg-config zlib1g-dev xwayland \
     qemu-system-x86 mtools cabextract tesseract-ocr
 export NEO98_LLVM_BIN=/usr/lib/llvm-18/bin

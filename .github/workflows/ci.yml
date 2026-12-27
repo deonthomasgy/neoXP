@@ -8,8 +8,8 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-# No job ever downloads, installs or reads Windows: the tests that need
-# drive C: report NEEDS-WIN98 and do not count as failures.
+# No job downloads or reads a Windows installation. The public runner
+# identifies suites requiring guest files as NEEDS-WIN98 or NEEDS-XP.
 jobs:
   release-check:
     name: Release check
@@ -37,6 +37,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang-18 llvm-18 lld-18 \
+            libclang-rt-18-dev python3-gi dbus-daemon \
             libsdl2-dev libgtk-3-dev cmake ninja-build python3-venv pkg-config zlib1g-dev \
             libvulkan-dev libshaderc-dev glslang-tools mesa-vulkan-drivers \
             libdrm-dev libinput-dev libudev-dev mtools

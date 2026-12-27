@@ -6,9 +6,10 @@
     python3 tools/test_public.py --only savestate tests whose file name contains 'savestate'
     python3 tools/test_public.py --list           the selected tests, without running them
 
-This is the suite CI runs. Drive C: is deliberately missing: a test that
-needs Windows stops with the setup hint, and is counted as NEEDS-WIN98, not as
-a failure. No Microsoft file is read, copied or downloaded.
+CI has no Windows installation. Tests requiring a Windows 98 drive report
+NEEDS-WIN98. XP integration tests check their imports and command lines,
+then report NEEDS-XP. Run check_xp_desktop.py with the extracted XP drive
+for the actual desktop sessions. No Microsoft file is read or downloaded.
 
 tools/public_tests.json lists, per platform, the tests known to fail there
 and why. They are not started (KNOWN in the table); --include-known runs them
@@ -37,6 +38,7 @@ TOOLS = ROOT / 'tools'
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(TOOLS))
 import neo98  # noqa: E402
+from check_xp_desktop import SECTIONS as XP_SECTIONS  # noqa: E402
 
 EXPECTATIONS = TOOLS / 'public_tests.json'
 WINDOWS_DATA = 'Runtime objects need generated Windows data'
@@ -48,6 +50,11 @@ EXCLUDED = {'test_public.py',
 # Tests whose required --source is the Windows folder itself.
 NEEDS_FOLDER = {'test_release_data_host.py', 'test_seamless_exposure_host.py', 'test_release_smoke.py',
                 'test_release_serialui_enum.py'}
+# Only the registered desktop sessions and the four older compatibility
+# sessions need a real XP profile. Keep synthetic XP tests in the public run.
+NEEDS_XP = {f'test_{suite}.py' for group in XP_SECTIONS.values() for suite in group} | {
+    'test_neoxp_desktop.py', 'test_neoxp_explorer.py', 'test_neoxp_resolution.py', 'test_neoxp_style.py',
+}
 # Drive C: itself, or headers and assets generated from its files.
 # The copies setup takes out of the Windows installation: a test that finds
 # one missing needs Windows, as one without build/generated does.
@@ -103,14 +110,16 @@ def compiler_failed(output):
 
 def run(python, script, objects, out_root, timeout, no_windows):
     started = time.monotonic()
-    command = [str(python), str(script), *arguments_for(script, objects, out_root)]
+    xp = script.name in NEEDS_XP
+    arguments = ['--help'] if xp else arguments_for(script, objects, out_root)
+    command = [str(python), str(script), *arguments]
     text = script.read_text()
-    if objects == WINDOWS_DATA and compiles_runtime(text):
+    if not xp and objects == WINDOWS_DATA and compiles_runtime(text):
         # It compiles src/ itself, whose headers generated from Windows are
         # absent: that build fails, after minutes with the sanitizers.
         return {'test': script.name, 'status': 'NEEDS-WIN98', 'exit_code': None, 'seconds': 0.0,
                 'reason': objects, 'log': ''}
-    if isinstance(objects, str) and ("'--objects'" in text or '"--objects"' in text):
+    if not xp and isinstance(objects, str) and ("'--objects'" in text or '"--objects"' in text):
         status = 'NEEDS-WIN98' if objects == WINDOWS_DATA else 'FAIL'
         return {'test': script.name, 'status': status, 'exit_code': None, 'seconds': 0.0,
                 'reason': objects, 'log': ''}
@@ -124,6 +133,9 @@ def run(python, script, objects, out_root, timeout, no_windows):
     env.update(NEO98_WIN98_ROOT=str(no_windows), NEO98_SETTINGS_DIR=str(settings),
                NEO98_LOG_DIR=str(logs), SDL_AUDIODRIVER='dummy',
                SDL_VIDEODRIVER=os.environ.get('SDL_VIDEODRIVER', 'dummy'))
+    if xp:
+        # A developer may have a real profile in their home directory.
+        env['HOME'] = str(settings)
     process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True, errors='replace', start_new_session=True)
     try:
@@ -150,9 +162,16 @@ def run(python, script, objects, out_root, timeout, no_windows):
         code = None
     shutil.rmtree(settings, ignore_errors=True)
     shutil.rmtree(logs, ignore_errors=True)
-    log = out_root / (script.stem + '.log')
-    log.write_text(output)
-    if code == 0:
+    if xp:
+        if code == 0 and '--root' in output and '--host' in output:
+            status = 'NEEDS-XP'
+            output += '\nCommand line checked. Guest session needs an imported XP profile on macOS.'
+        elif code == 0:
+            status = 'FAIL'
+            output += '\nExpected --root and --host in the XP test help'
+        else:
+            status = 'FAIL'
+    elif code == 0:
         status = 'PASS'
     elif code == 77 or PRIVATE_TOOLS in output:
         # 77: the test skipped itself; the other needs the generators that
@@ -167,6 +186,8 @@ def run(python, script, objects, out_root, timeout, no_windows):
         status = 'NEEDS-WIN98'
     else:
         status = 'FAIL'
+    log = out_root / (script.stem + '.log')
+    log.write_text(output)
     lines = [line for line in output.splitlines() if line.strip()]
     reason = '' if status == 'PASS' else (lines[-1][:160] if lines else 'no output')
     return {'test': script.name, 'status': status, 'exit_code': code,
@@ -230,6 +251,13 @@ def main(argv=None):
     for result in results:
         counts[result['status']] = counts.get(result['status'], 0) + 1
     unexpected = [r for r in results if r['status'] == 'FAIL' and r['test'] not in known]
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        # Identify the failing suite on the checks page without copying
+        # arbitrary tool output into a workflow command.
+        for result in unexpected:
+            name = result['test']
+            if re.fullmatch(r'test_[\w.-]+\.py', name):
+                print(f'::error file=tools/{name}::Unexpected public test failure in {name}')
     fixed = [r for r in results if r['status'] not in ('FAIL', 'KNOWN') and r['test'] in known]
     for result in sorted(results, key=lambda r: r['test']):
         if result['status'] == 'FAIL':
