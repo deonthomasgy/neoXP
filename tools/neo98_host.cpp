@@ -1989,10 +1989,9 @@ int main(int real_argc, char **real_argv)
                 fprintf(stderr, "neoXP: missing XP KERNEL32 message table\n");
                 return 11;
             }
-            const bool luna = HostXpLuna::Load([&](const char *path, HostXpLuna::Bytes &bytes) {
+            HostXpLuna::Load([&](const char *path, HostXpLuna::Bytes &bytes) {
                 return HostRegistry::ReadGuestFile(files, path, bytes);
             });
-            printf("neoXP visual style: %s\n", luna ? "Windows XP (Luna Blue)" : "Classic");
         }
     }
     HostWindowsData::RegisterStateData();

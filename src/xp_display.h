@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
-// Only the native compatibility desktop has both the XP applet and an
-// IShellPropSheetExt wallpaper provider. Re-evaluate for each mounted drive.
+// Check the installed XP applet and the active profile's shell wallpaper
+// provider independently for each mounted drive.
 namespace XpDisplay {
 inline bool available = false;
+// Loaded Luna resources can be available while Classic is selected.
+inline bool luna = false;
+inline constexpr unsigned style_size = 4190352;
+inline const unsigned char *supported_style = nullptr;
+inline constexpr unsigned preview = 0x40002; // immutable NormalColor / NormalSize
+inline constexpr char style[] = "C:\\WINDOWS\\Resources\\Themes\\Luna\\luna.msstyles";
+inline constexpr char manager[] = "Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager";
 inline constexpr char panel[] = "C:\\WINDOWS\\system32\\desk.cpl";
 inline constexpr char theme[] = "C:\\WINDOWS\\system32\\themeui.dll";
 inline constexpr char extension[] = "{41E300E0-78B6-11CE-849B-444553540000}";

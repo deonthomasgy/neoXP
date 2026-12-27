@@ -336,12 +336,24 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         ansi = "CreateWindowExA";
         break;
     API_CASE("LoadIconW") ansi = "LoadIconA"; break;
+    API_CASE("PrivateExtractIconExW") {
+        if (!a[0] || !narrow(a[0],false,~0u,true)) return false;
+        if (a[1] != ~0u && (a[2] || a[3]) &&
+            (a[4] > ~0u/4 || (a[2] && !virtual_memory.Access(a[2],a[4]*4,true)) ||
+             (a[3] && !virtual_memory.Access(a[3],a[4]*4,true)))) return false;
+        result = ShellIconApi("ExtractIconExA",a);
+        return true;
+    }
     API_CASE("LoadImageW") ansi = "LoadImageA"; break;
     API_CASE("LoadCursorW") ansi = "LoadCursorA"; break;
     API_CASE("LoadMenuW") ansi = "LoadMenuA"; break;
     API_CASE("LoadAcceleratorsW") ansi = "LoadAcceleratorsA"; break;
     API_CASE("DialogBoxParamW") ansi = "DialogBoxParamA"; break;
     API_CASE("CreateDialogParamW") ansi = "CreateDialogParamA"; break;
+    // Both W and A indirect calls carry the binary DLGTEMPLATE. Strings
+    // embedded in the template are UTF-16 for either entry point.
+    API_CASE("CreateDialogIndirectParamW") ansi = "CreateDialogIndirectParamA"; break;
+    API_CASE("DialogBoxIndirectParamW") ansi = "DialogBoxIndirectParamA"; break;
     // USER already translated text before entering a subclass procedure.
     // Forwarding the message to the original control must preserve its buffer.
     API_CASE("CallWindowProcW") ansi = "CallWindowProcA"; break;

@@ -9,6 +9,7 @@ namespace XpCompat
 {
 inline constexpr char Rundll[] = "C:\\WINDOWS\\system32\\rundll32.exe";
 inline constexpr char Control[] = "C:\\WINDOWS\\system32\\control.exe";
+inline constexpr char Pinball[] = "C:\\Program Files\\Windows NT\\Pinball\\PINBALL.EXE";
 
 // Only the Windows helpers and their short command names are aliases.
 // A program with the same name outside Windows keeps its explicit path.
@@ -43,6 +44,13 @@ inline std::string PanelCommand(const char *exe, const char *line)
         ++p;
     } else p += strcspn(p," \t");
     p += strspn(p," \t");
+    // XP Explorer qualifies its Shell32 path. RunDLL32 first needs the
+    // native Control_RunDLL entry point, then loads XP's actual applet
+    // with the corresponding shell libraries.
+    const char *shell = p;
+    constexpr char system[] = "C:\\WINDOWS\\system32\\";
+    if (!strncasecmp(p,system,sizeof system-1)) p += sizeof system-1;
+    const char *verb = p;
     constexpr char launch[] = "shell32.dll,Control_RunDLL";
     if (strncasecmp(p,launch,sizeof launch-1)) return {};
     p += sizeof launch-1;
@@ -54,6 +62,7 @@ inline std::string PanelCommand(const char *exe, const char *line)
     const char *start = p;
     constexpr char compatibility[] = "C:\\WINDOWS\\SYSTEM\\";
     if (!strncasecmp(p,compatibility,sizeof compatibility-1)) p += sizeof compatibility-1;
+    else if (verb != shell && !strncasecmp(p,system,sizeof system-1)) p += sizeof system-1;
     constexpr char panel[] = "sysdm.cpl";
     constexpr char display[] = "desk.cpl";
     const char *end = !strncasecmp(p,panel,sizeof panel-1) ? p + sizeof panel-1 :
@@ -61,13 +70,22 @@ inline std::string PanelCommand(const char *exe, const char *line)
     if (!end) return {};
     if (quoted && *end++ != '"') return {};
     if (*end && !strchr(", \t",*end)) return {};
-    return std::string(line,start) + "C:\\WINDOWS\\system32\\" + p;
+    return std::string(line,shell) + std::string(verb,start) + system + p;
 }
 
 inline bool Notepad(const char *path)
 {
     return !strcasecmp(path, "C:\\WINDOWS\\notepad.exe") ||
            !strcasecmp(path, "C:\\WINDOWS\\system32\\notepad.exe");
+}
+
+// Installed programs that can share the guest's own MSVCRT and launch
+// directly from Explorer. All paths are resolved on the mounted drive.
+inline bool DesktopProgram(const char *path)
+{
+    return path && (Notepad(path) || !strcasecmp(path,Pinball) ||
+                    !strcasecmp(path,"C:\\WINDOWS\\system32\\calc.exe") ||
+                    !strcasecmp(path,"C:\\WINDOWS\\system32\\winmine.exe"));
 }
 
 // Limit XP-specific imports to programs from the imported Windows tree.

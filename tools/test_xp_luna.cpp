@@ -2,12 +2,22 @@
 // Synthetic strips and guest commands only. No installed Windows resources.
 #include "xp_luna_panel.h"
 #include "x86_xp_compat.h"
+#include "host_xp_luna.h"
 #include <cassert>
 
 using namespace XpLuna;
 
 int main()
 {
+    HostXpLuna::Bytes other;
+    assert(!HostXpLuna::Supported(other));
+    other.resize(XpDisplay::style_size-1);
+    other[0]='M'; other[1]='Z';
+    assert(!HostXpLuna::Supported(other));
+    other.push_back(0);
+    assert(!HostXpLuna::Supported(other)); // Matching length alone is insufficient.
+    other.push_back(1);
+    assert(!HostXpLuna::Supported(other));
     unsigned char bmp[96] = {};
     auto put = [&](int at, unsigned value) {
         for (int i=0; i<4; ++i) bmp[at+i] = (value >> (8*i)) & 255;
@@ -101,6 +111,9 @@ int main()
         assert(PanelCommand(launcher,(std::string(verb)+part).c_str()).empty());
     assert(PanelCommand("other.exe","rundll32 shell32.dll,Control_RunDLL sysdm.cpl").empty());
     assert(PanelCommand(launcher,nullptr).empty());
+    assert(PanelCommand(XpCompat::Rundll,R"("C:\WINDOWS\system32\rundll32.exe" C:\WINDOWS\system32\shell32.dll,Control_RunDLL SYSDM.CPL)") ==
+           R"("C:\WINDOWS\system32\rundll32.exe" shell32.dll,Control_RunDLL C:\WINDOWS\system32\SYSDM.CPL)");
+    assert(PanelCommand(XpCompat::Rundll,R"(rundll32 C:\Other\shell32.dll,Control_RunDLL SYSDM.CPL)").empty());
     XpDisplay::available = true;
     assert(PanelCommand(XpCompat::Rundll,"rundll32 shell32.dll,Control_RunDLL desk.cpl") ==
            std::string(verb) + R"(C:\WINDOWS\system32\desk.cpl)");

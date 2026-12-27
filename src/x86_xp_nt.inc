@@ -26,6 +26,7 @@ unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ord
         {"USER32.DLL", "DrawCaptionTempW", 7},
         {"USER32.DLL", "SendDlgItemMessageW", 5},
         {"SHELL32.DLL", "SHCreatePropSheetExtArrayW", 3, 168},
+        {"SHELL32.DLL", "SHGetFolderPathW", 5},
         {"KERNEL32.DLL", "GetProcAddress", 2},
         {"COMCTL32.DLL", "PropertySheetW", 1},
         {"NEOXP.NT", "XpSheetCallback", 3},
@@ -54,7 +55,8 @@ unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ord
         {"UXTHEME.DLL", "CloseThemeFile", 1, 3},
         {"UXTHEME.DLL", "ThemeFileInfo", 2, 14},
         {"UXTHEME.DLL", "OpenThemeDataFromFile", 4, 16},
-        {"UXTHEME.DLL", "ThemeColorFromFile", 2, 18},
+        {"UXTHEME.DLL", "CloseThemeData", 1},
+        {"UXTHEME.DLL", "ThemeMetricFromFile", 2, 18},
         {"UXTHEME.DLL", "ThemeFontFromFile", 3, 19},
         {"UXTHEME.DLL", "ThemeApplyOptions", 1, 29},
         {"UXTHEME.DLL", "GetThemeParseErrorInfo", 1, 48},
@@ -80,6 +82,7 @@ unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ord
         {"IMM32.DLL", "ImmDisableIME", 1},
         {"IMAGEHLP.DLL", "ImageDirectoryEntryToData", 4},
         {"SHELL32.DLL", "ShellExecuteExW", 1},
+        {"NTDLL.DLL", "RtlGetNtVersionNumbers", 3},
         {"NTDLL.DLL", "RtlFreeUnicodeString", 1},
         {"NTDLL.DLL", "RtlInitUnicodeString", 2},
         {"NTDLL.DLL", "RtlCopySid", 3},
@@ -142,8 +145,11 @@ unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ord
         return 0u;
     };
     if (XpDisplay::available && Same(modules[0].path,XpCompat::Rundll) &&
-        FindModule(XpDisplay::panel) != ModuleCapacity)
+        FindModule(XpDisplay::panel) != ModuleCapacity) {
+        static constexpr Entry graphics[] = {{"MSIMG32.DLL","TransparentBlt",11}};
+        if (XpRuntime::standalone && Same(dll,"MSIMG32.DLL")) return lookup(graphics);
         if (unsigned result = lookup(display)) return result;
+    }
     return lookup(entries);
 }
 
@@ -153,6 +159,9 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
         Application *app;
         unsigned callback;
         ModalSheet *previous;
+        bool restart = false;
+        bool theme_changed = false;
+        unsigned background = 0;
     };
     static thread_local ModalSheet *sheet = nullptr;
     constexpr unsigned NotImplemented = 0xc0000002u, BadAddress = 0xc0000005u, InvalidSid = 0xc0000078u;
@@ -161,6 +170,13 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
     };
     auto write = [&](unsigned address, const void *data, unsigned size) {
         return address && virtual_memory.Access(address, size, true) && Store(address, data, size);
+    };
+    auto matches = [&](unsigned ptr, const auto &text) {
+        char16_t buf[sizeof text/2] = {};
+        if (!read(ptr,buf,sizeof buf)) return false;
+        auto upper = [](char16_t ch) { return ch >= 'a' && ch <= 'z' ? ch-32 : int(ch); };
+        for (unsigned i=0; i<sizeof text/2; ++i) if (upper(buf[i]) != upper(text[i])) return false;
+        return true;
     };
     struct UnicodeString {
         unsigned short length, maximum;
@@ -182,6 +198,15 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
         return n;
     };
     switch (name.id) {
+    API_CASE("RtlGetNtVersionNumbers") {
+        // MSVCRT on XP asks for three optional DWORDs, including the
+        // build type bits of the installed retail NT runtime.
+        const auto &v = XpNt::version;
+        const unsigned fields[] = {v.major, v.minor, v.build | 0xf0000000u};
+        for (unsigned i=0; i<3; ++i)
+            if (a[i] && !write(a[i],fields+i,4)) last_error = 998;
+        return 0;
+    }
     API_CASE("ProcessIdToSessionId") {
         if(a[0]!=process_id) { last_error=87;return 0; }
         const unsigned session=0;
@@ -204,7 +229,7 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
     API_CASE("IsThemeActive") return XpLuna::enabled;
     // No guest logon screen or fast user switching in the native host.
     API_CASE("IsWelcomeScreenEnabled") return 0;
-    API_CASE("QueryThemeServices") return XpLuna::enabled ? 1 : 0;
+    API_CASE("QueryThemeServices") return XpDisplay::luna ? 1 : 0;
 #include "x86_xp_display.inc"
     API_CASE("ThemeSystemParametersInfoW") {
         if (a[0] == 14 || a[0] == 16 || a[0] == 83 || a[0] == 84)

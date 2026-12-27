@@ -339,23 +339,38 @@ const Application::Arm64SystemModule *Application::FindArm64SystemModule(const c
         if (Same(arm64_system_modules[i].name, leaf)) return &arm64_system_modules[i];
     return nullptr;
 }
+bool Application::XpShellClient()
+{
+    if (!XpRuntime::standalone || !xp_compatibility || Arm64Process()) return false;
+    return Same(modules[0].path,"C:\\WINDOWS\\explorer.exe") ||
+           (XpCompat::Launcher(modules[0].path) &&
+            (FindModule(XpDisplay::panel) != Missing ||
+             FindModule("C:\\WINDOWS\\system32\\sysdm.cpl") != Missing));
+}
 unsigned Application::LoadModule(const char *input, unsigned parent)
 {
     // Do not add System32 to the process search order. The XP-only
-    // Explorer uses these three installed DLLs in place of the native
+    // shell and its applets use these installed DLLs in place of the native
     // providers that remain the default for standalone guest applications.
-    if (XpRuntime::standalone && xp_compatibility && !Arm64Process() && input &&
-        Same(modules[0].path, "C:\\WINDOWS\\explorer.exe")) {
+    if (input && XpShellClient()) {
+        if (Same(input, "browseui.dll")) input = "C:\\WINDOWS\\system32\\browseui.dll";
+        if (Same(input, "linkinfo.dll")) input = "C:\\WINDOWS\\system32\\linkinfo.dll";
         if (Same(input, "comctl32.dll")) input = "C:\\WINDOWS\\system32\\comctl32.dll";
         if (Same(input, "shlwapi.dll")) input = "C:\\WINDOWS\\system32\\shlwapi.dll";
         if (Same(input, "shell32.dll")) input = "C:\\WINDOWS\\system32\\shell32.dll";
     }
+    if (XpRuntime::standalone && xp_compatibility && input && Same(input,"msvcrt.dll") &&
+        !Arm64Process() && (XpShellClient() || XpCompat::DesktopProgram(modules[0].path)))
+        input = "C:\\WINDOWS\\system32\\msvcrt.dll";
     // SYSDM requests its Computer Name extension by leaf. Keep the XP
     // system32 directory out of the general 9x library search order.
-    if (xp_compatibility && input && Same(input, "netid.dll") &&
-        XpCompat::Launcher(modules[0].path) &&
-        FindModule("C:\\WINDOWS\\system32\\sysdm.cpl") != Missing)
-        input = "C:\\WINDOWS\\system32\\netid.dll";
+    if (xp_compatibility && input && XpCompat::Launcher(modules[0].path) &&
+        FindModule("C:\\WINDOWS\\system32\\sysdm.cpl") != Missing) {
+        if (Same(input, "netid.dll")) input = "C:\\WINDOWS\\system32\\netid.dll";
+        if (XpRuntime::standalone && Same(input, "msvcp60.dll") &&
+            FindModule("C:\\WINDOWS\\system32\\netid.dll") != Missing)
+            input = "C:\\WINDOWS\\system32\\msvcp60.dll";
+    }
     char name[260];
     if (!input || !Name(input, name))
     {
@@ -390,8 +405,7 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
     char path[260] = {};
     const bool bare = Leaf(name) == name && !strchr(name, ':');
     bool provider = NativeModule(name);
-    if (XpRuntime::standalone && xp_compatibility && !Arm64Process() &&
-        Same(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
+    if (XpShellClient() &&
         (Same(name,"OLE32.DLL") || Same(name,"OLEAUT32.DLL") || Same(name,"USERENV.DLL"))) provider = true;
     if (!bare && !files.FullPath(name, path))
     {
@@ -691,10 +705,20 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
     const unsigned binding = app.binding_module;
     const char *importer = binding < ModuleCapacity && app.modules[binding].kind ? app.modules[binding].path
                                                                      : app.modules[0].path;
-    const bool xp_shell = XpRuntime::standalone && xp_compatibility && !app.Arm64Process() &&
-                          Same(app.modules[0].path, "C:\\WINDOWS\\explorer.exe");
+    const bool xp_shell = app.XpShellClient();
+    if (XpRuntime::standalone && xp_compatibility && !app.Arm64Process() &&
+        Same(importer,"C:\\WINDOWS\\system32\\msvcrt.dll") && Same(dll,"NTDLL.DLL")) {
+        *address = app.XpNtImport(dll,name,ordinal);
+        if (*address) return true;
+    }
     const bool xp_library = xp_shell && binding &&
-        (Same(importer, "C:\\WINDOWS\\system32\\comctl32.dll") ||
+        (Same(importer, XpDisplay::panel) || Same(importer, XpDisplay::theme) ||
+         Same(importer, "C:\\WINDOWS\\system32\\sysdm.cpl") ||
+         Same(importer, "C:\\WINDOWS\\system32\\netid.dll") ||
+         Same(importer, "C:\\WINDOWS\\system32\\msvcp60.dll") ||
+         Same(importer, "C:\\WINDOWS\\system32\\msvcrt.dll") ||
+         Same(importer, "C:\\WINDOWS\\system32\\linkinfo.dll") ||
+         Same(importer, "C:\\WINDOWS\\system32\\comctl32.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\shell32.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\shlwapi.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\browseui.dll") ||
@@ -711,12 +735,15 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
     };
     if (xp_shell && (!binding || xp_library)) {
         *address = 0;
+        if (Same(dll, "USER32.DLL") && name && !strcmp(name, "SendMessageW") &&
+            Same(importer, "C:\\WINDOWS\\system32\\shell32.dll")) {
+            *address = app.XpExplorerImport("NEOXP.EXPLORER","XPFolderMessage",0);
+            return *address != 0;
+        }
         if (Same(dll, "NTDLL.DLL") && name && !strcmp(name, "RtlUnwind"))
             return app.NativeProcedure("KERNEL32.DLL", name, 0, address, false);
-        if (Same(dll, "MSVCRT.DLL"))
-            *address = app.XpCrtImport(dll, name, ordinal);
-        else if (!binding || Same(dll, "OLE32.DLL") || Same(dll, "OLEAUT32.DLL") ||
-                 (Same(dll, "GDI32.DLL") && name && !strcmp(name, "MaskBlt") &&
+        if (!binding || Same(dll, "OLE32.DLL") || Same(dll, "OLEAUT32.DLL") ||
+                 (Same(dll, "GDI32.DLL") && name && (!strcmp(name,"MaskBlt") || !strcmp(name,"CreateFontW")) &&
                   Same(importer, "C:\\WINDOWS\\system32\\comctl32.dll")) ||
                  (Same(dll, "USER32.DLL") && name && strcmp(name, "SendMessageW")) ||
                  (Same(dll, "SHLWAPI.DLL") && Same(importer, "C:\\WINDOWS\\system32\\browseui.dll")))
@@ -726,9 +753,15 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
             if (!*address) *address = app.XpExplorerImport(dll, name, ordinal);
         }
         if (*address) return true;
+        // Optional paths in the XP System applet. Bind these references
+        // without loading an NT input method or image loader into the host.
+        if (Same(importer,"C:\\WINDOWS\\system32\\sysdm.cpl") &&
+            (Same(dll,"IMM32.DLL") || Same(dll,"USP10.DLL") || Same(dll,"IMAGEHLP.DLL") ||
+             Same(dll,"VERSION.DLL")))
+            return unavailable();
         if (Same(dll, "OLE32.DLL") || Same(dll, "OLEAUT32.DLL") || Same(dll, "NTDLL.DLL") ||
             Same(dll, "RPCRT4.DLL") || Same(dll, "CRYPT32.DLL") || Same(dll, "CRYPTUI.DLL") ||
-            (!binding && (Same(dll, "BROWSEUI.DLL") || Same(dll, "SHDOCVW.DLL"))))
+            (!binding && Same(dll, "SHDOCVW.DLL")))
             return unavailable();
     }
     if (xp_compatibility && !binding && !app.Arm64Process() && XpCompat::Notepad(importer) && name &&
@@ -738,12 +771,7 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
         if (*address) return true;
     }
     if (XpRuntime::standalone && xp_compatibility && !binding && !app.Arm64Process() &&
-        (Same(importer,"C:\\WINDOWS\\system32\\notepad.exe") || Same(importer,"C:\\WINDOWS\\notepad.exe") ||
-         Same(importer,"C:\\WINDOWS\\system32\\calc.exe"))) {
-        if (const unsigned gate = app.XpCrtImport(dll,name,ordinal)) {
-            *address = gate;
-            return true;
-        }
+        (XpCompat::Notepad(importer) || Same(importer,"C:\\WINDOWS\\system32\\calc.exe"))) {
         if (Same(dll,"WINSPOOL.DRV") || Same(dll,"COMCTL32.DLL") || Same(dll,"SHELL32.DLL") ||
             Same(dll,"COMDLG32.DLL")) {
             if (const unsigned gate = app.XpNtImport(dll,name,ordinal)) {
@@ -852,8 +880,7 @@ unsigned Application::ModuleProcedure(unsigned index, const char *name, unsigned
     if (index >= ModuleCapacity || !modules[index].kind || modules[index].unloading || recursion >= 16)
         return 0;
     auto &m = modules[index];
-    if (XpRuntime::standalone && xp_compatibility && !Arm64Process() && m.kind == 2 &&
-        Same(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
+    if (m.kind == 2 && XpShellClient() &&
         (Same(Leaf(m.path),"OLE32.DLL") || Same(Leaf(m.path),"OLEAUT32.DLL") || Same(Leaf(m.path),"USERENV.DLL")))
         return XpExplorerImport(Leaf(m.path),name,ordinal);
     // Both imports and GetProcAddress go through the same process-local
@@ -1195,6 +1222,16 @@ unsigned Application::ModuleApi(ApiName api, const unsigned *a)
             }
             else
                 result = ModuleProcedure(index, name, a[1]);
+            // XP BROWSEUI looks up the image-list routines dynamically.
+            // Its v6 mirror flags are not accepted by System32's controls.
+            if (result && name && XpRuntime::standalone && xp_compatibility && !Arm64Process() &&
+                Same(modules[0].path,"C:\\WINDOWS\\explorer.exe") &&
+                Same(modules[index].path,"C:\\WINDOWS\\system32\\comctl32.dll")) {
+                if (!strcmp(name,"ImageList_Create"))
+                    result = XpExplorerImport("NEOXP.EXPLORER","XPImageListCreate",0);
+                if (!strcmp(name,"ImageList_AddMasked"))
+                    result = XpExplorerImport("NEOXP.EXPLORER","XPImageListAdd",0);
+            }
             if(log && trace_calls && api_calls>=trace_from) {
                 char text[512];
                 if(a[1]<65536)

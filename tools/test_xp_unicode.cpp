@@ -19,7 +19,17 @@ namespace X86
 {
 struct Application {
     struct Module { const char *path; } modules[1] = {{R"(C:\WINDOWS\system32\calc.exe)"}};
-    unsigned char memory[98304] = {};
+    static constexpr unsigned bytes = 98304;
+    unsigned char memory[bytes] = {};
+    struct Memory {
+        bool Access(unsigned p, unsigned n, bool) const { return p && p < bytes && n <= bytes - p; }
+    } virtual_memory;
+    unsigned ShellIconApi(ApiName name, const unsigned *a) {
+        assert(API_IS(name,"ExtractIconExA") && !strcmp(ReadString(a[0]),"icons.dll"));
+        assert(a[1] == 0 && a[2] && !a[3] && a[4] == 1);
+        const unsigned icon = 42;
+        return Store(a[2], &icon, sizeof icon);
+    }
     bool used[10] = {};
     unsigned temporary = 0, last_error = 0;
     unsigned local_bytes = 0, locks = 0;
@@ -89,6 +99,39 @@ struct Application {
         return Store(args[0], frame, sizeof frame);
     }
     unsigned Api(const char *name, const unsigned *a) {
+        if (!strcmp(name, "GetCurrentDirectoryA")) {
+            if (a[0] < 4) return 4;
+            assert(Store(a[1], "C:\\", 4));
+            return 3;
+        }
+        if (!strcmp(name, "CreateSemaphoreA")) {
+            assert(a[1] == 0 && a[2] == 65535 && !a[3]);
+            return 0x800;
+        }
+        if (!strcmp(name, "GetPrivateProfileIntA")) {
+            assert(!strcmp(ReadString(a[0]), "Shell"));
+            assert(!strcmp(ReadString(a[1]), "Color"));
+            assert(!strcmp(ReadString(a[3]), "desktop.ini"));
+            return a[2];
+        }
+        if (!strcmp(name, "CreateProcessA")) {
+            if (!strcmp(ReadString(a[0]),"C:\\WINDOWS\\system32\\rundll32.exe"))
+                assert(!strcmp(ReadString(a[1]),"rundll32 shell32.dll,Control_RunDLL sysdm.cpl"));
+            else {
+                assert(!strcmp(ReadString(a[0]), "C:\\WINDOWS\\explorer.exe"));
+                assert(!strcmp(ReadString(a[1]), "explorer.exe /idlist,:12:1,"));
+            }
+            assert(a[5] == 0x4000010 && !a[6] && !strcmp(ReadString(a[7]), "C:\\"));
+            unsigned startup[17] = {};
+            assert(Read(a[8], startup, sizeof startup) && startup[0] == 68);
+            assert(!startup[1] && !startup[2] && !strcmp(ReadString(startup[3]), "Explorer"));
+            return 1;
+        }
+        if (!strcmp(name, "InsertMenuA")) {
+            assert(a[0] == 1 && a[1] == 0 && a[2] == 0x400 && a[3] == 7);
+            assert(!strcmp(ReadString(a[4]), "&Open"));
+            return 1;
+        }
         if (!strcmp(name, "GlobalMemoryStatus")) {
             const unsigned data[] = {32, 25, 8192, 6144, 16384, 12288, 0x7fff0000u, 65536};
             assert(Store(a[0], data, sizeof data)); return 0;
@@ -319,5 +362,48 @@ int main()
     assert(!memcmp(app.memory + 1500, u"done.txt", 18) && !app.temporary);
     ofn[13] |= 0x200; // unsupported multi-selection
     assert(app.Store(700, ofn, sizeof ofn) && !app.XpUnicodeApi("GetOpenFileNameW", dialog, result));
+    assert(!app.temporary);
+    app.modules[0].path = "C:\\WINDOWS\\explorer.exe";
+    constexpr char16_t exe[] = u"C:\\WINDOWS\\explorer.exe";
+    constexpr char16_t folderCommand[] = u"explorer.exe /idlist,:12:1,";
+    unsigned startup[17] = {68,0,0,2700};
+    unsigned create[16] = {2000,2100,0,0,0,0x4000410,0,2200,2300,2500};
+    assert(app.Store(2000,exe,sizeof exe) && app.Store(2100,folderCommand,sizeof folderCommand));
+    assert(app.Store(2200,u"C:\\",8) && app.Store(2300,startup,sizeof startup));
+    assert(app.Store(2700,u"Explorer",18));
+    XpRuntime::standalone = false;
+    assert(!app.XpUnicodeApi("CreateProcessW",create,result));
+    XpRuntime::standalone = true;
+    assert(app.XpUnicodeApi("CreateProcessW",create,result) && result && !app.temporary);
+    create[6] = 3000;
+    assert(app.XpUnicodeApi("CreateProcessW",create,result) && !result && app.last_error == 50);
+    create[6] = 0;
+    constexpr char16_t launcher[] = u"C:\\WINDOWS\\system32\\rundll32.exe";
+    constexpr char16_t panel[] = u"rundll32 shell32.dll,Control_RunDLL sysdm.cpl";
+    assert(app.Store(2000,launcher,sizeof launcher) && app.Store(2100,panel,sizeof panel));
+    assert(app.XpUnicodeApi("CreateProcessW",create,result) && result && !app.temporary);
+    assert(app.Store(2000,u"C:\\Other.exe",26));
+    assert(!app.XpUnicodeApi("CreateProcessW",create,result) && !app.temporary);
+    unsigned extract[16] = {2000,0,2250,0,1};
+    assert(app.Store(2000,u"icons.dll",20));
+    assert(app.XpUnicodeApi("PrivateExtractIconExW",extract,result) && result == 1);
+    unsigned icon = 0;
+    assert(app.Read(2250,&icon,4) && icon == 42 && !app.temporary);
+    extract[2] = sizeof app.memory-3;
+    assert(!app.XpUnicodeApi("PrivateExtractIconExW",extract,result) && !app.temporary);
+    const unsigned insertVerb[16] = {1,0,0x400,7,3100};
+    assert(app.Store(3100,u"&Open",12));
+    assert(app.XpUnicodeApi("InsertMenuW",insertVerb,result) && result && !app.temporary);
+    unsigned cwd[16] = {};
+    assert(app.XpUnicodeApi("GetCurrentDirectoryW",cwd,result) && result == 4);
+    cwd[0] = 4; cwd[1] = 3350;
+    assert(app.XpUnicodeApi("GetCurrentDirectoryW",cwd,result) && result == 3);
+    assert(!memcmp(app.memory+3350,u"C:\\",8) && !app.temporary);
+    const unsigned semaphore[16] = {0,0,65535,0};
+    assert(app.XpUnicodeApi("CreateSemaphoreW",semaphore,result) && result == 0x800);
+    const unsigned lookup[16] = {3200,3250,0x8fffffffu,3300};
+    assert(app.Store(3200,u"Shell",12) && app.Store(3250,u"Color",12));
+    assert(app.Store(3300,u"desktop.ini",24));
+    assert(app.XpUnicodeApi("GetPrivateProfileIntW",lookup,result) && result == lookup[2]);
     assert(!app.temporary);
 }

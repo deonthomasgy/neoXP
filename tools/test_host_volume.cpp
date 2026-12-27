@@ -90,6 +90,37 @@ int main(int argc, char **argv)
         CHECK(volume.Find("F:\\.profile", entry) && entry.attributes == 32);
     }
 
+    // Restore the XP boot files' hidden/system bits in both lookup and
+    // enumeration. A user's copy elsewhere must remain visible.
+    {
+        const std::string xp = scratch + "/xp";
+        CHECK(!mkdir(xp.c_str(),0755) && !mkdir((xp + "/Docs").c_str(),0755));
+        for (const char *name : {"Boot.INI", "ntldr", "NTDETECT.COM", "Docs/boot.ini", "Docs/desktop.ini"}) {
+            FILE *file = fopen((xp + "/" + name).c_str(),"w");
+            CHECK(file);
+            fclose(file);
+        }
+        Volume::Entry entry;
+        {
+            HostVolume::Drive normal;
+            CHECK(normal.Open(xp.c_str(),true,"C"));
+            CHECK(normal.Find("C:\\Boot.INI",entry) && !(entry.attributes & 6));
+        }
+        FILE *marker = fopen((xp + "/.neoxp-standalone").c_str(),"w");
+        CHECK(marker);
+        fclose(marker);
+        HostVolume::Drive standalone;
+        CHECK(standalone.Open(xp.c_str(),true,"C"));
+        for (const char *file : {"C:\\boot.ini", "C:\\NTLDR", "C:\\ntdetect.com",
+                                 "C:\\.neoxp-standalone", "C:\\Docs\\desktop.ini"})
+            CHECK(standalone.Find(file,entry) && (entry.attributes & 6) == 6);
+        CHECK(standalone.Find("C:\\Docs\\boot.ini",entry) && !(entry.attributes & 6));
+        unsigned hidden = 0;
+        for (unsigned index = 0; standalone.Child("C:\\",index,entry); ++index)
+            if ((entry.attributes & 6) == 6) ++hidden;
+        CHECK(hidden == 4);
+    }
+
     // --- First run: everything the guest can do to a volume -----------------
     {
         Volume::Clear();

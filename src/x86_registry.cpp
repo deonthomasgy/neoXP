@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Win32 ABI adapter to NEO98's shared native registry service.
 #include "x86_app.h"
+#include "xp_runtime.h"
+#include <strings.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -244,6 +246,19 @@ unsigned Application::RegistryCall(ApiName name, const unsigned *a)
             return 0;
         if (capacity < value->size)
             return 234;
+        // Existing standalone journals may enable Explorer's DirectUI
+        // task pane. Keep this process on the classic view until that
+        // optional provider exists, preserving the saved user preference.
+        if (XpRuntime::standalone && xp_compatibility && !Arm64Process() && value->type == 4 &&
+            value->size == 4 && a[1] && !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
+            !strcasecmp(ReadString(a[1]), "WebView")) {
+            char path[260] = {};
+            if (store.Path(key,path,sizeof path) && !strcasecmp(path,
+                "HKEY_USERS\\.Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced")) {
+                Write32(a[4],0);
+                return 0;
+            }
+        }
         Store(a[4], value->data, value->size);
         return 0;
     }

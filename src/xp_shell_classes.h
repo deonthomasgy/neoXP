@@ -54,6 +54,9 @@ inline constexpr char Shell[] = "C:\\WINDOWS\\system32\\shell32.dll";
 inline constexpr char Browser[] = "C:\\WINDOWS\\system32\\browseui.dll";
 inline constexpr char Web[] = "C:\\WINDOWS\\system32\\shdocvw.dll";
 
+inline constexpr Class Computer(u"{20d04fe0-3aea-1069-a2d8-08002b30309d}", Shell);
+inline constexpr Class Documents(u"{450d8fba-ad25-11d0-98a8-0800361b1103}", Shell);
+
 // Address only the local, in-process providers needed by XP Explorer.
 // Unsupported classes remain unregistered on the standalone desktop.
 inline constexpr Class Installed[] = {
@@ -72,6 +75,10 @@ inline constexpr Class Installed[] = {
     {u"{ecd4fc4f-521c-11d0-b792-00a0c90312e1}", Shell}, // Menu Desk Bar
     {u"{ecd4fc4e-521c-11d0-b792-00a0c90312e1}", Browser}, // Shell Band Site Menu
     {u"{e13ef4e4-d2f2-11d0-9816-00c04fd91972}", Shell}, // Menu Site
+    Computer,
+    Documents,
+    {u"{645ff040-5081-101b-9f08-00aa002f954e}", Shell}, // Recycle Bin
+    {u"{01e04581-4eee-11d0-bfe9-00aa005b4383}", Browser}, // Address Bar
 };
 
 inline constexpr const char *Server(const unsigned (&id)[4])
@@ -80,5 +87,22 @@ inline constexpr const char *Server(const unsigned (&id)[4])
         if (id[0] == cls.id[0] && id[1] == cls.id[1] && id[2] == cls.id[2] && id[3] == cls.id[3])
             return cls.path;
     return nullptr;
+}
+
+// The standalone desktop's LVITEM.lParam points to the namespace PIDL.
+// Require a single 20-byte root item (type 0x1f), a full known CLSID
+// and its terminator. Ignore the root item's icon ordering byte.
+template<class Reader>
+unsigned DesktopFolder(unsigned pidl, Reader read)
+{
+    unsigned item[5] = {};
+    unsigned short next = 0;
+    if (!pidl || pidl > ~0u - 21 || !read(pidl,item,sizeof item) ||
+        (item[0] & 0xffffff) != 0x1f0014 || !read(pidl + 20,&next,2) || next) return 0;
+    auto is = [&](const Class &cls) {
+        for (unsigned i = 0; i < 4; ++i) if (item[i+1] != cls.id[i]) return false;
+        return true;
+    };
+    return is(Computer) ? 17 : is(Documents) ? 5 : 0; // CSIDL_DRIVES, CSIDL_PERSONAL
 }
 }

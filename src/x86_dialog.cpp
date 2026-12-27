@@ -460,6 +460,14 @@ unsigned Application::CreateDialogTemplate(const unsigned char *data, unsigned l
     {
         auto &item = definition->items[i];
         const char *type = item.klass;
+        // System Properties includes a support link. Without the shell's
+        // Link Window class keep its label on the General page.
+        if (XpRuntime::standalone && xp_compatibility && type && !strcmp(type,"Link Window") &&
+            !User::FindClassAtom(type) && instance && ModuleIndex(instance) != ModuleCapacity &&
+            ModuleIndex(instance) == FindModule("C:\\WINDOWS\\system32\\sysdm.cpl")) {
+            type = "STATIC";
+            item.style &= ~0x10000u;
+        }
         // XP's Advanced Display page ends with a Help Center link.
         // Native COMCTL has no SysLink. Retain the guidance as text
         // without offering an unavailable Help Center action.

@@ -3,7 +3,7 @@
 
 namespace XpStart
 {
-enum class Action { None, Help, Search, Run };
+enum class Action { None, Folder, Help, Search, Run };
 struct Place {
     unsigned icon = 0;
     const char *module = "C:\\WINDOWS\\system32\\shell32.dll";
@@ -27,11 +27,11 @@ Place Resolve(unsigned entry, unsigned image, unsigned bytes, Reader read)
     switch (key) {
     case 3: return {137};        // Control Panel
     case 4: return {138};        // Printers
-    case 5: return {100, docs};  // My Documents
+    case 5: return {100, docs, Action::Folder};  // My Documents
     case 8: return {21};         // Recent Documents
-    case 13: return {237};       // My Music
-    case 17: return {100, nullptr}; // My Computer (Explorer's own icon)
-    case 39: return {101, docs}; // My Pictures
+    case 13: return {237, Place{}.module, Action::Folder}; // My Music
+    case 17: return {100, nullptr, Action::Folder}; // My Computer (Explorer's own icon)
+    case 39: return {101, docs, Action::Folder}; // My Pictures
     }
 
     // Only these three XP namespace commands need local handling.

@@ -4,6 +4,7 @@
 #include "win98_tls.h"
 #include "x86_app.h"
 #include "x86_xp_compat.h"
+#include "xp_runtime.h"
 #include "linux_shared_memory.h"
 #include <stdlib.h>
 #include <string.h>
@@ -454,7 +455,7 @@ unsigned Application::CriticalApi(ApiName name, const unsigned *a)
             // XP callers consume the BOOL result. The 9x entry uses
             // the same initializer but exposes no success value.
             if (xp_compatibility && API_IS(name, "InitializeCriticalSectionAndSpinCount") &&
-                XpCompat::Program(modules[0].path))
+                (XpRuntime::standalone || XpCompat::Program(modules[0].path)))
                 return state != Failed && state != Exited;
         }
     }

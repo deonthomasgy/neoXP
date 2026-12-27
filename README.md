@@ -7,10 +7,10 @@ neoXP runs 32-bit Windows XP programs on Apple silicon. The host is a native ARM
 | Profile | What opens | Required files |
 | --- | --- | --- |
 | Standalone | An individual program. Notepad opens by default. Calculator and the Service Controller also run. | An extracted XP installation only |
-| Standalone desktop preview | XP Explorer with Luna, the two-column Start menu and the XP taskbar. Shares the standalone applications' drive. | The same extracted XP installation only |
+| Standalone desktop preview | XP Explorer with Luna, Start, the taskbar, folder windows, System Properties and Display Properties. Shares the standalone applications' drive. | The same extracted XP installation only |
 | Desktop | XP Explorer, the two-column Start menu, the taskbar and a desktop with shortcuts | An extracted XP installation and a local Windows Me compatibility layer |
 
-Both profiles have been tested with **32-bit English Windows XP Professional SP3**. Compatibility varies by program. The regular desktop uses the installed XP Explorer, Control Panel launchers, System Properties and Display Properties. The Background page, several shell libraries and some controls still rely on Windows Me. If the XP display components are unavailable, neoXP uses the compatibility display applet.
+Both profiles have been tested with **32-bit English Windows XP Professional SP3**. Compatibility varies by program. The regular desktop uses the installed XP Explorer, Control Panel launchers, System Properties and Display Properties. On that profile the Background page, several shell libraries and some controls still rely on Windows Me. If the XP display components are unavailable, neoXP uses the compatibility display applet.
 
 ## Build on macOS
 
@@ -64,7 +64,15 @@ In Finder, press **Shift–Command–G**, enter `~/Applications`, then double-cl
 open -n /Applications/neoXP.app --args --machine "$HOME/neoXP-standalone" --exe 'C:\WINDOWS\explorer.exe'
 ```
 
-Explorer loads XP's own `shell32.dll`, `shlwapi.dll`, `comctl32.dll`, `browseui.dll` and `shdocvw.dll` from System32. The XP-only profile needs no Windows Me installation. Try the Calculator, Minesweeper and Notepad pins. The preview has limited folder navigation, Control Panel, Run and program support. Save your work and quit neoXP with **Command–Q**. Opening the regular app directly starts the separate compatibility desktop.
+Explorer loads XP's own `shell32.dll`, `shlwapi.dll`, `comctl32.dll`, `browseui.dll`, `shdocvw.dll` and `msvcrt.dll` from System32. The XP-only profile needs no Windows Me installation.
+
+- Open **My Computer → Local Disk (C:)** to browse the extracted installation.
+- Try the Calculator, Minesweeper and Notepad pins. The installed Pinball executable opens and closes, though full gameplay and audio are untested.
+- Choose **Start → Run** and enter `calc`, `winmine`, `notepad`, `pinball`, `sysdm.cpl` or `desk.cpl`. XP handles command lookup and error messages. The host currently accepts a limited set of guest programs.
+- Right-click **My Computer → Properties** to check the XP edition, service pack and virtual hardware.
+- Right-click the desktop and select **Properties**. Choose **Desktop** to change the wallpaper or **Settings** to change the resolution. The XP-only profile uses XP's own Desktop tab. Confirm a resolution change to keep it.
+
+Folder navigation, All Programs, Control Panel, networking and some desktop commands remain incomplete. Save your work and quit neoXP with **Command–Q**. Opening the regular app directly starts the separate compatibility desktop.
 
 ## Compatibility desktop
 
@@ -92,7 +100,9 @@ Existing users can quit the desktop and run the following to restore missing lau
 python3 tools/import_xp.py --repair
 ```
 
-The host draws Luna Blue from the profile's installed `luna.msstyles`. Set `NEOXP_CLASSIC=1` to test Classic or `NEOXP_CLASSIC_START=1` to keep Luna with the single-column menu. Right-click **My Computer** and choose **Properties** for XP System Properties. Right-click the desktop and choose **Properties** to change the wallpaper or resolution. Changes persist in the profile. An explicit `--desktop WxH` overrides the stored resolution.
+The host draws Luna Blue from the profile's installed `luna.msstyles`. Right-click **My Computer** and choose **Properties** for XP System Properties. Right-click the desktop and choose **Properties** to change the wallpaper or resolution. Changes persist in the profile. An explicit `--desktop WxH` overrides the stored resolution.
+
+To change the visual style, open **Display Properties → Appearance → Windows and buttons**. Choose **Windows XP style** or **Windows Classic style**, click **Apply**, and restart neoXP. The preview supports the original English XP SP3 Luna Blue style at normal size. Set `NEOXP_CLASSIC=1` to test Classic or `NEOXP_CLASSIC_START=1` to keep Luna with the single-column menu.
 
 ## NT services and compatibility
 
@@ -114,6 +124,7 @@ After building the app, these macOS checks use private APFS copies of the profil
 ```sh
 python3 tools/test_neoxp_launch.py
 python3 tools/test_neoxp_standalone.py
+python3 tools/test_neoxp_display.py
 python3 tools/test_neoxp_apps.py --xp-only --root "$HOME/neoXP-standalone"
 python3 tools/test_neoxp_sc.py --root "$HOME/neoXP-standalone"
 python3 tools/test_xp_scm_host.py --root "$HOME/neoXP-standalone"
@@ -123,6 +134,7 @@ python3 tools/test_xp_scm_host.py
 python3 tools/test_neoxp_explorer.py
 python3 tools/test_neoxp_desktop.py
 python3 tools/test_neoxp_resolution.py
+python3 tools/test_neoxp_style.py
 ```
 
 ## Optional setup VM

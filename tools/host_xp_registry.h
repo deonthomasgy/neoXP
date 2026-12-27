@@ -187,7 +187,7 @@ inline bool DisplayPages(const Hive &hive, View classes)
 inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile)
 {
     using Entry = XpNt::Profile::ShellEntry;
-    auto field = [&](View key, const char *path, const char *name) {
+    auto field = [&](View key, const char *path, const char *name, const char *expected = nullptr) {
         if (profile.shell_count >= sizeof profile.shell / sizeof(Entry)) return;
         Entry &entry = profile.shell[profile.shell_count];
         if (std::strlen(path) >= sizeof entry.path) return;
@@ -222,12 +222,39 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile)
             }
             type=1;
         }
+        if (expected && (type != 1 || strcasecmp(entry.text,expected))) return;
         std::strcpy(entry.path,path);
         entry.name=name;
         entry.type=type;
         ++profile.shell_count;
     };
     const auto classes = hive.child(hive.root,"Classes");
+    const auto executables = hive.child(classes,"exefile");
+    field(hive.child(classes,".exe"),"Software\\Classes\\.exe","","exefile");
+    field(executables,"Software\\Classes\\exefile","");
+    field(hive.child(executables,"DefaultIcon"),"Software\\Classes\\exefile\\DefaultIcon","");
+    field(hive.child(hive.child(hive.child(executables,"shell"),"open"),"command"),
+          "Software\\Classes\\exefile\\shell\\open\\command","","\"%1\" %*");
+    const auto panels = hive.child(classes,"cplfile");
+    field(hive.child(classes,".cpl"),"Software\\Classes\\.cpl","","cplfile");
+    field(panels,"Software\\Classes\\cplfile","");
+    field(hive.child(hive.child(hive.child(panels,"shell"),"cplopen"),"command"),
+          "Software\\Classes\\cplfile\\shell\\cplopen\\command","",
+          "rundll32.exe shell32.dll,Control_RunDLL \"%1\",%*");
+    auto paths = hive.root;
+    for (const char *key : {"Microsoft","Windows","CurrentVersion","App Paths"})
+        paths = hive.child(paths,key);
+    field(hive.child(paths,"pinball.exe"),
+          "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\pinball.exe","",
+          "C:\\Program Files\\Windows NT\\Pinball\\pinball.exe");
+    const auto folder = hive.child(classes,"Folder");
+    field(folder,"Software\\Classes\\Folder","");
+    field(hive.child(folder,"DefaultIcon"),"Software\\Classes\\Folder\\DefaultIcon","");
+    const auto verbs = hive.child(folder,"shell");
+    field(hive.child(hive.child(verbs,"open"),"command"),"Software\\Classes\\Folder\\shell\\open\\command","",
+          "C:\\WINDOWS\\Explorer.exe /idlist,%I,%L");
+    field(hive.child(hive.child(verbs,"explore"),"command"),"Software\\Classes\\Folder\\shell\\explore\\command","",
+          "C:\\WINDOWS\\Explorer.exe /e,/idlist,%I,%L");
     const auto links = hive.child(classes,"lnkfile");
     field(hive.child(classes,".lnk"),"Software\\Classes\\.lnk","");
     for (const char *name : {"","NeverShowExt","IsShortcut"})

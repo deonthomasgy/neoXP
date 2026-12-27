@@ -16,7 +16,7 @@
         const unsigned copy = Allocate(sizeof header + 160);
         ModalSheet active = {this,header[9],sheet};
         header[9] = XpNtImport("NEOXP.NT","XpSheetCallback",0);
-        if (copy && header[6] >= 2 && header[6] <= 23 && !(header[1] & 8) &&
+        if (!XpRuntime::standalone && copy && header[6] >= 2 && header[6] <= 23 && !(header[1] & 8) &&
             virtual_memory.Access(header[8],4*header[6],false)) {
             // The 9x shell has CLSID_DispHTMLProperties, but only its
             // IShellPropSheetExt::ReplacePage(CPLPAGE_BACKGROUND) predates
@@ -77,19 +77,112 @@
         }
         return result;
     }
+    API_CASE("TransparentBlt") {
+        // XP ThemeUI paints its monitor frame without scaling. Copy the
+        // opaque spans and leave the destination untouched under the key.
+        const unsigned width = a[3], height = a[4];
+        if (width != a[8] || height != a[9] || a[0] == a[5]) { last_error = 120; return 0; }
+        if (!width || !height || width > 4096 || height > 4096 ||
+            int(a[1]) > 0x7fffffff-int(width) || int(a[2]) > 0x7fffffff-int(height) ||
+            int(a[6]) > 0x7fffffff-int(width) || int(a[7]) > 0x7fffffff-int(height)) {
+            last_error = 87;
+            return 0;
+        }
+        for (unsigned row = 0; row < height; ++row) {
+            unsigned first = 0;
+            for (unsigned i = 0; i <= width; ++i) {
+                if (i < width) {
+                    const auto pixel = Gdi::GetPixel(a[5], int(a[6])+int(i), int(a[7])+int(row));
+                    if (pixel == ~0u) return 0;
+                    if (pixel != a[10]) continue;
+                }
+                if (i > first && !Gdi::BitBlt(a[0],int(a[1])+int(first),int(a[2])+int(row),i-first,1,
+                                               a[5],int(a[6])+int(first),int(a[7])+int(row),0xcc0020)) return 0;
+                first = i+1;
+            }
+        }
+        User::DrawingChanged(a[0]);
+        return 1;
+    }
     API_CASE("XpDesktopPage") {
         unsigned previous = 0;
         return a[0] && read(a[1],&previous,4) && !previous && write(a[1],a,4);
     }
     API_CASE("XpSheetSubclass") {
         const unsigned apply = 0x3021;
+        // The compatibility Background page predates ThemeUI. Couple it
+        // to a PSM_CHANGED from the visible Themes page only. Changing the
+        // visual style in Appearance must preserve a custom wallpaper.
+        if (!XpRuntime::standalone && a[1] == 0x468 && sheet && sheet->app == this &&
+            User::IsVisible(a[2]) && User::GetDlgItem(a[2],0x44d) &&
+            User::FindWindowEx(a[2],0,"ThemePreview",nullptr)) sheet->theme_changed = true;
         if (a[1] == 0x111 && (a[2] == apply ||
             (a[2] == 1 && User::IsEnabled(User::GetDlgItem(a[0],apply))))) {
             const unsigned args[] = {a[0],3,a[2] == 1 ? 3u : 4u};
             Call(a[5],args,3);
+            if (sheet && sheet->app == this && sheet->theme_changed) {
+                const unsigned selected = sheet->background;
+                sheet->theme_changed = false;
+                sheet->background = 0;
+                auto wallpaper = [&] {
+                    const char *file = selected == 1 ? "C:\\WINDOWS\\Resources\\Themes\\Luna.theme" :
+                                                       "C:\\WINDOWS\\Resources\\Themes\\Windows Classic.theme";
+                    // Only apply the two installed defaults, using the
+                    // same Active Desktop service as the Background page.
+                    auto matchesIni = [&](const char *field, const char *wanted) {
+                        char value[260] = {};
+                        ProfileString("Control Panel\\Desktop",field,"?",value,sizeof value,file);
+                        return Same(value,wanted);
+                    };
+                    unsigned image = 0;
+                    if (!matchesIni("TileWallpaper","0") || !matchesIni("WallpaperStyle","2") ||
+                        !matchesIni("Wallpaper",selected == 1 ? "%WinDir%web\\wallpaper\\Bliss.bmp" : "") ||
+                        (selected == 1 && files.store.Lookup("C:\\WINDOWS\\Web\\Wallpaper\\Bliss.bmp",image)))
+                        return false;
+                    constexpr char16_t bliss[] = u"C:\\WINDOWS\\Web\\Wallpaper\\Bliss.bmp";
+                    const unsigned create = ModuleProcedure(FindModule("OLE32.DLL"),"CoCreateInstance",0);
+                    const unsigned data[] = {
+                        0x75048700,0x11d0ef1f,0x60008898,0xf9acde97, // CLSID_ActiveDesktop
+                        0xf490eb00,0x11d11240,0x60008898,0xf9acde97, // IID_IActiveDesktop
+                        0,8,2,0 // object, WALLPAPEROPT {size,WPSTYLE_STRETCH}, empty string
+                    };
+                    const unsigned temp = Allocate(sizeof data+sizeof bliss);
+                    unsigned make[] = {temp,0,1,temp+16,temp+32}, table = 0, methods[8] = {};
+                    bool ok = false;
+                    if (temp && create && write(temp,data,sizeof data) && write(temp+48,bliss,sizeof bliss)) {
+                        const unsigned hr = Call(create,make,5);
+                        const unsigned self = Read32(temp+32);
+                        if (!hr && read(self,&table,4) && read(table,methods,sizeof methods)) {
+                            const unsigned set[] = {self,temp+(selected == 1 ? 48u : 44u),0};
+                            const unsigned options[] = {self,temp+36,0};
+                            const unsigned apply[] = {self,7}; // AD_APPLY_ALL
+                            ok = methods[5] && !Call(methods[5],set,3) &&
+                                methods[7] && !Call(methods[7],options,3) &&
+                                methods[3] && !Call(methods[3],apply,2);
+                            if (methods[2]) Call(methods[2],&self,1);
+                        }
+                    }
+                    if (temp) Free(temp);
+                    return ok;
+                };
+                if (selected && !wallpaper())
+                    MessageBox(a[0],"The selected theme's desktop background could not be applied.","Display Properties",0x30);
+            }
+            if (sheet && sheet->app == this && sheet->restart) {
+                sheet->restart = false;
+                MessageBox(a[0],"Restart neoXP to use the selected visual style.","Visual Style",0x40);
+            }
         }
         const unsigned forward = ModuleProcedure(FindModule("COMCTL32.DLL"),nullptr,413);
         return forward ? Call(forward,a,4) : 0;
+    }
+    API_CASE("SHGetFolderPathW") {
+        if ((a[1] & ~0x8000u) == 0x38 && !a[2] && a[3] <= 1 && XpDisplay::luna) {
+            const char16_t path[] = u"C:\\WINDOWS\\Resources";
+            return write(a[4],path,sizeof path) ? 0 : 0x80004003;
+        }
+        const auto fn = ModuleProcedure(FindModule("SHELL32.DLL"),"SHGetFolderPathW",0);
+        return fn ? Call(fn,a,5) : 0x80004001;
     }
     API_CASE("SHCreatePropSheetExtArrayW") {
         constexpr char16_t desk[] = u"Software\\Microsoft\\Windows\\CurrentVersion\\Controls Folder\\Desk";
@@ -138,24 +231,63 @@
     // XP calls these delay imports on failure paths as well. A missing
     // export otherwise produces a null call instead of ThemeUI's message.
     API_CASE("GetThemeParseErrorInfo") return 0x80070490;
-    API_CASE("GetThemeSysColor") return Api("GetSysColor",a+1);
-    API_CASE("OpenThemeDataFromFile")
-    API_CASE("ThemeColorFromFile")
-    API_CASE("GetThemeSysBool") last_error = 120; return 0;
-    API_CASE("ThemeFontFromFile")
-    API_CASE("OpenThemeFile")
+    API_CASE("GetThemeSysColor") {
+        if (a[0] != XpDisplay::preview || a[1] >= 31) return Api("GetSysColor",a+1);
+        const unsigned c = XpLuna::colors[a[1]];
+        return Gdi::RGB(c>>16,c>>8,c);
+    }
     API_CASE("CloseThemeFile")
+    API_CASE("OpenThemeDataFromFile") {
+        auto *view = DatafileAt(a[0]);
+        const bool close = API_IS(name,"CloseThemeFile");
+        if (!view || !Same(view->path,XpDisplay::style)) return close ? 0x80070006 : 0;
+        if (close) return FreeDatafileModule(a[0]) ? 0 : 0x80070006;
+        return XpDisplay::luna && XpDisplay::supported_style && view->size == XpDisplay::style_size &&
+            !memcmp(view->file,XpDisplay::supported_style,view->size) && !a[1] && !a[2] && !a[3] ?
+            XpDisplay::preview : 0;
+    }
+    API_CASE("CloseThemeData")
+        return XpDisplay::luna && a[0] == XpDisplay::preview ? 0 : 0x80070006;
+    API_CASE("ThemeMetricFromFile") {
+        if (a[0] != XpDisplay::preview) return 0;
+        switch (a[1]) {
+        case 5: return XpLuna::border;
+        case 2: case 3: return XpLuna::scroll;
+        case 30: return XpLuna::caption_width;
+        case 31: return XpLuna::caption_height;
+        case 52: case 53: return XpLuna::small_caption;
+        case 54: case 55: return XpLuna::menu;
+        default: return Api("GetSystemMetrics",a+1);
+        }
+    }
+    API_CASE("GetThemeSysBool")
+        if (a[0] == XpDisplay::preview && a[1] == 1001) return 1; // TMT_FLATMENUS
+        last_error = 120; return 0;
+    API_CASE("ThemeFontFromFile") {
+        if (a[0] != XpDisplay::preview || a[1] < 801 || a[1] > 806) return 0x80070057;
+        const auto &font = XpLuna::fonts[a[1]-801];
+        struct {
+            int height, width, escapement, orientation;
+            unsigned weight;
+            unsigned char italic, underline, strike, charset, precision, clip, quality, family;
+            char16_t face[32];
+        } f{};
+        static_assert(sizeof f == 92,"LOGFONTW");
+        f.height = -Gdi::PointsToPixels(font.points);
+        f.weight = font.weight;
+        f.charset = 1;
+        for (unsigned i=0; i<31 && font.face[i]; ++i) f.face[i] = font.face[i];
+        return write(a[2],&f,sizeof f) ? 0 : 0x80004003;
+    }
     API_CASE("ThemeFileInfo")
-    API_CASE("ThemeApplyOptions")
-    API_CASE("GetThemeSysString")
-    API_CASE("SetSystemVisualStyle") return 0x80004001;
+    API_CASE("GetThemeSysString") return 0x80004001;
     API_CASE("DrawThemePreview") {
         // XP's Themes and Appearance pages supply a private preview DC.
-        // Render the active style using the host's installed Luna strips,
+        // Render the selected style using the host's installed Luna strips,
         // the guest wallpaper and the localized sample strings in ThemeUI.
         const unsigned dc = a[0], theme = FindModule(XpDisplay::theme);
         Gdi::RECT r = {};
-        if (!XpLuna::enabled || theme >= ModuleCapacity || !Gdi::ValidDC(dc) ||
+        if (!XpDisplay::luna || theme >= ModuleCapacity || !Gdi::ValidDC(dc) ||
             !read(a[2],&r,sizeof r) || r.left < 0 || r.top < 0 || r.right > 4096 || r.bottom > 4096 ||
             r.right - r.left < 170 || r.bottom - r.top < 105) return 0x80070057;
         const unsigned temp = Allocate(128);
@@ -180,12 +312,12 @@
             const int state = inactive ? 1 : 0;
             const int end = x+w;
             return fill({x+3,y+24,end-3,y+h-3},15) &&
-                LunaPart(dc,XpLuna::Caption,{x,y,end,y+25},state) &&
-                LunaPart(dc,XpLuna::Left,{x,y+25,x+3,y+h-3},state) &&
-                LunaPart(dc,XpLuna::Right,{end-3,y+25,end,y+h-3},state) &&
-                LunaPart(dc,XpLuna::Bottom,{x,y+h-3,end,y+h},state) &&
-                LunaPart(dc,XpLuna::CloseButton,{end-23,y+3,end-4,y+22},state*4) &&
-                LunaPart(dc,XpLuna::Close,{end-20,y+6,end-7,y+19},state*4) &&
+                LunaPreviewPart(dc,XpLuna::Caption,{x,y,end,y+25},state) &&
+                LunaPreviewPart(dc,XpLuna::Left,{x,y+25,x+3,y+h-3},state) &&
+                LunaPreviewPart(dc,XpLuna::Right,{end-3,y+25,end,y+h-3},state) &&
+                LunaPreviewPart(dc,XpLuna::Bottom,{x,y+h-3,end,y+h},state) &&
+                LunaPreviewPart(dc,XpLuna::CloseButton,{end-23,y+3,end-4,y+22},state*4) &&
+                LunaPreviewPart(dc,XpLuna::Close,{end-20,y+6,end-7,y+19},state*4) &&
                 title(id,x+8,y+6,inactive ? 19 : 9);
         };
         const int w = r.right-r.left, h = r.bottom-r.top;
@@ -220,7 +352,7 @@
         if (ok && (a[1]&4)) {
             const int left = r.right-178, top = r.bottom-90;
             ok = frame(left,top,168,88,1457,false) && title(1461,left+12,top+31,18) &&
-                 LunaPart(dc,XpLuna::Button,{left+49,top+53,left+119,top+76}) &&
+                 LunaPreviewPart(dc,XpLuna::Button,{left+49,top+53,left+119,top+76}) &&
                  title(1458,left+75,top+58,18);
         }
         Gdi::RestoreDC(dc,saved);
@@ -232,27 +364,57 @@
     API_CASE("EnumThemeSizes")
     API_CASE("GetThemeDefaults")
     API_CASE("GetThemeDocumentationProperty")
+    API_CASE("OpenThemeFile")
+    API_CASE("ThemeApplyOptions")
+    API_CASE("SetSystemVisualStyle")
     API_CASE("GetCurrentThemeName") {
         constexpr unsigned missing = 0x80070490, small = 0x8007007a;
-        if (!XpLuna::enabled) return missing;
         constexpr char16_t style[] = u"C:\\WINDOWS\\Resources\\Themes\\Luna\\luna.msstyles";
         constexpr char16_t color[] = u"NormalColor", size[] = u"NormalSize";
-        auto matches = [&](unsigned ptr, const auto &text) {
-            char16_t buf[sizeof text/2] = {};
-            if (!read(ptr,buf,sizeof buf)) return false;
-            auto upper = [](char16_t ch) { return ch >= 'a' && ch <= 'z' ? ch-32 : int(ch); };
-            for (unsigned i=0; i<sizeof text/2; ++i) if (upper(buf[i]) != upper(text[i])) return false;
-            return true;
-        };
         auto out = [&](unsigned slot, const auto &text) {
             return !a[slot] || (a[slot+1] >= sizeof text / 2 && write(a[slot],text,sizeof text));
         };
+        // Explorer can query the loaded style on an XP-only drive even
+        // when the property sheet provider is unavailable.
         if (API_IS(name,"GetCurrentThemeName"))
-            return out(0,style) && out(2,color) && out(4,size) ? 0 : small;
+            return !XpLuna::enabled ? missing : out(0,style) && out(2,color) && out(4,size) ? 0 : small;
+        if (!XpDisplay::luna) return missing;
+        auto supported = [&] {
+            if (!XpDisplay::supported_style || !matches(a[0],style)) return false;
+            const unsigned module = LoadDatafileModule(XpDisplay::style);
+            auto *view = DatafileAt(module);
+            const bool ok = view && view->size == XpDisplay::style_size &&
+                            !memcmp(view->file,XpDisplay::supported_style,view->size);
+            if (module) FreeDatafileModule(module);
+            return ok;
+        };
+        if (API_IS(name,"ThemeApplyOptions")) return supported() ? 0 : 0x80004001;
+        if (API_IS(name,"OpenThemeFile")) {
+            if (a[4] || !matches(a[0],style) || (a[1] && !matches(a[1],color)) ||
+                (a[2] && !matches(a[2],size))) return 0x80070057;
+            const unsigned module = LoadDatafileModule(XpDisplay::style);
+            if (!module) return missing;
+            if (write(a[3],&module,4)) return 0;
+            FreeDatafileModule(module);
+            return 0x80004003;
+        }
+        if (API_IS(name,"SetSystemVisualStyle")) {
+            const bool luna = a[0] != 0;
+            if (!sheet || sheet->app != this || a[3] || (!luna && (a[1] || a[2])) ||
+                (a[1] && !matches(a[1],color)) || (a[2] && !matches(a[2],size))) return 0x80070057;
+            if (luna && !supported()) return 0x80004001;
+            auto &reg = Registry::System();
+            unsigned key = 0;
+            bool created = false;
+            if (!Registry::Attached() || reg.Open(reg.roots[1],XpDisplay::manager,true,key,created) ||
+                reg.Set(key,"ThemeActive",1,luna ? "1" : "0",2) || !Registry::Flush()) return 0x80070005;
+            sheet->restart = luna != XpLuna::enabled;
+            return 0;
+        }
         const bool list = API_IS(name,"EnumThemes");
         if (list ? !matches(a[0],u"C:\\WINDOWS\\Resources\\Themes") : !matches(a[0],style)) return missing;
         if (API_IS(name,"GetThemeDefaults")) return out(1,color) && out(3,size) ? 0 : small;
-        const unsigned module = LoadDatafileModule("C:\\WINDOWS\\Resources\\Themes\\Luna\\luna.msstyles");
+        const unsigned module = LoadDatafileModule(XpDisplay::style);
         if (!module) return missing;
         auto label = [&](unsigned id, unsigned address, unsigned count) {
             const unsigned args[16] = {module,id,address,count};
@@ -290,7 +452,25 @@
     API_CASE("SHLoadIndirectString") {
         unsigned short first = 0;
         if (!read(a[0],&first,2) || !a[1] || !a[2]) return 0x80070057;
-        if (first == '@') return 0x80004001;
+        if (first == '@') {
+            const unsigned index = FindModule(XpDisplay::theme);
+            if (index == ModuleCapacity) return 0x80004001;
+            constexpr char16_t prefix[] = u"@themeui.dll,-";
+            char16_t text[24] = {};
+            unsigned n = 0, id = 0;
+            while (n < 23) {
+                if (a[0] > ~0u-2*n || !read(a[0]+2*n,text+n,2)) return 0x80004003;
+                if (!text[n]) break;
+                ++n;
+            }
+            if (n >= 23 || n < sizeof prefix/2 || memcmp(text,prefix,sizeof prefix-2)) return 0x80004001;
+            for (unsigned i=sizeof prefix/2-1; i<n; ++i) {
+                if (text[i] < '0' || text[i] > '9' || (id = id*10+text[i]-'0') > 65535) return 0x80004001;
+            }
+            const unsigned load[16] = {modules[index].handle,id,a[1],a[2]};
+            unsigned value = 0;
+            return XpUnicodeApi("LoadStringW",load,value) && value ? 0 : 0x80070490;
+        }
         const unsigned args[16] = {a[1],a[0],a[2]};
         unsigned result = 0;
         return XpUnicodeApi("lstrcpynW",args,result) && result ? 0 : 0x80004003;
@@ -346,6 +526,13 @@
                     const unsigned value = flag ? v[2]!=0 : v[2];
                     if (!write(a[2],&value,4)) status = 0x80004003;
                 } else status = 0x80020005;
+            }
+            if (sheet && sheet->app == this && sheet->theme_changed && !status && !get && str) {
+                constexpr char16_t property[] = u"Theme_SetSelectedEntree";
+                constexpr char16_t luna[] = u"C:\\WINDOWS\\Resources\\Themes\\Luna.theme";
+                constexpr char16_t classic[] = u"C:\\WINDOWS\\Resources\\Themes\\Windows Classic.theme";
+                if (matches(a[1],property))
+                    sheet->background = matches(a[2],luna) ? 1 : matches(a[2],classic) ? 2 : 0;
             }
             Call(clear,&mem,1);
         }

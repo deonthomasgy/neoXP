@@ -631,7 +631,7 @@ class Import
                             PutText(0,Text(entry.path),entry.name,Text(entry.text));
                     }
                 }
-                if (!nt_only && input.nt->display) {
+                if (input.nt->display) {
                     for (const char *id : XpDisplay::classes) {
                         // The Desk handler uses a per-sheet class factory.
                         // Leave the legacy PlusPack CLSID alone.
@@ -642,6 +642,7 @@ class Import
                     }
                     PutText(0,Text("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\VisualStyleDirs"),
                             "1",Text("C:\\WINDOWS\\Resources\\Themes"));
+                    if (input.nt->classic[0]) ClassicScheme(input.nt->classic);
                 }
                 for (unsigned i=0; i<input.nt->count; ++i) {
                     const auto &value = input.nt->values[i];
@@ -1192,6 +1193,34 @@ class Import
         }
         Put(1, path, name, kind, payload);
     }
+    // XP ThemeUI cannot convert 9x LOGFONT records. Expose the installed XP
+    // Classic scheme under its native key before user changes are replayed.
+    void ClassicScheme(const char (&data)[712])
+    {
+        const Str root = Text(".DEFAULT\\Control Panel\\Appearance\\New Schemes\\0");
+        const Str normal = builder.Join(root,Text("\\Sizes\\0"));
+        PutText(1,root,"DisplayName",Text("@themeui.dll,-880"));
+        PutText(1,normal,"DisplayName",Text("@themeui.dll,-2019"));
+        PutText(1,normal,"LegacyName",Text("Windows Classic"));
+        const Str zero = {"\0\0\0\0",4};
+        Put(1,normal,Text("Flat Menus"),4,zero);
+        Put(1,normal,Text("Contrast"),4,zero);
+        Put(1,root,Text("Contrast"),4,zero);
+        auto label = [&](const char *kind, unsigned n) {
+            char digits[] = {char('0'+n/10),char('0'+n%10)};
+            return builder.Join(Text(kind),n < 10 ? Str{digits+1,1} : Str{digits,2});
+        };
+        constexpr unsigned fonts[] = {28,128,228,504,320,412};
+        constexpr unsigned sizes[] = {8,12,16,20,24,120,124,220,224};
+        for (unsigned i=0; i<6; ++i)
+            Put(1,normal,label("Font #",i),3,{data+fonts[i],92});
+        for (unsigned i=0; i<9; ++i)
+            Put(1,normal,label("Size #",i),3,builder.Join({data+sizes[i],4},zero));
+        for (unsigned i=0; i<31; ++i) {
+            const unsigned color = i == 29 ? 13 : i == 30 ? 4 : i;
+            Put(1,normal,label("Color #",i),4,{data+596+4*color,4});
+        }
+    }
     void XpShellDefaults()
     {
         // The XP-only profile has no imported 9x user hive. Use the XP
@@ -1212,6 +1241,9 @@ class Import
         // Leave two recent-program rows below the four pinned links on
         // an unused profile. Explorer still honours later user changes.
         const auto advanced = Text(".DEFAULT\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced");
+        // Standalone XP uses Explorer's built-in classic folder view.
+        // Its optional task pane requires DirectUI's gadget service.
+        if (nt_only) Put(1, advanced, Text("WebView"), 4, {"\x00\x00\x00\x00", 4});
         Put(1, advanced, Text("Start_MinMFU"), 4, {"\x02\x00\x00\x00", 4});
         Put(1, advanced, Text("Start_ShowRun"), 4, {"\x01\x00\x00\x00", 4});
         Put(1, advanced, Text("Start_ShowSearch"), 4, {"\x01\x00\x00\x00", 4});

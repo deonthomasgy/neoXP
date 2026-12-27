@@ -2,7 +2,12 @@
 #pragma once
 #include "../src/pe32.h"
 #include "../src/xp_luna.h"
+#include "../src/xp_display.h"
+#ifdef __APPLE__
+#include <CommonCrypto/CommonDigest.h>
+#endif
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <vector>
 
@@ -10,6 +15,26 @@
 // from this machine's installed XP files, without executing either PE.
 namespace HostXpLuna {
 using Bytes = std::vector<unsigned char>;
+
+// Local support is restricted to the installed XP SP3 Luna resource that
+// matches our NormalColor metrics and strips. No other file can opt in by
+// sharing the same name. This does not verify arbitrary visual styles.
+inline bool Supported(const Bytes &style)
+{
+#ifdef __APPLE__
+    if (style.size() != XpDisplay::style_size) return false;
+    constexpr unsigned char expected[] = {
+        0xdd,0x8e,0x86,0xe5,0xa7,0xc1,0x9e,0xa9,0xfe,0x0e,0x34,0x99,0x2b,0xab,0xef,0xe5,
+        0x92,0x05,0x5d,0x68,0xeb,0x86,0x59,0x76,0x3c,0x83,0x00,0x55,0x8c,0xa5,0xdc,0xb4
+    };
+    unsigned char result[CC_SHA256_DIGEST_LENGTH];
+    static_assert(sizeof result == sizeof expected);
+    return CC_SHA256(style.data(),CC_LONG(style.size()),result) && !std::memcmp(result,expected,sizeof result);
+#else
+    (void)style;
+    return false;
+#endif
+}
 
 inline bool OpenPart(const Pe32::Image &pe, const Bytes &bytes, XpLuna::Part id, const char *key,
                      int count, int left = 0, int right = 0, int top = 0, int bottom = 0)
@@ -32,12 +57,13 @@ template<class Read> bool Load(Read read)
 {
     using namespace XpLuna;
     static Bytes style, explorer;
+    XpDisplay::supported_style = nullptr;
     enabled = start_panel = false;
     tasks = {};
     for (auto &item : parts) item = {};
     if (const char *s = std::getenv("NEOXP_CLASSIC"); s && *s == '1') return false;
     Pe32::Image pe;
-    if (!read("C:\\WINDOWS\\Resources\\Themes\\Luna\\luna.msstyles", style) ||
+    if (!read(XpDisplay::style, style) ||
         !pe.Parse(style.data(), style.size())) return false;
     // NormalColor, NormalSize. Values describe the strips and fixed
     // margins in the Blue variant. An optional part may be missing.
@@ -86,6 +112,7 @@ template<class Read> bool Load(Read read)
         parts[Flag].Open(flag, size, 1);
     }
     enabled = true;
+    if (Supported(style)) XpDisplay::supported_style = style.data();
     return true;
 }
 }

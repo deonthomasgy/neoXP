@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Exercise the imported English XP Notepad and Calculator on macOS.
+"""Exercise imported English XP programs on macOS.
 
 Run with Python 3 after building the native neoXP host. All input goes to an
 SDL dummy display. The test uses private APFS copies of C, Runtime and the
 registry, and never launches Windows Setup. With --xp-only only C is
 copied and the journal is created fresh by the native host.
+If the XP-only profile includes Pinball, check its startup and clean exit.
 """
 import argparse
 import hashlib
@@ -36,7 +37,7 @@ def hive_digests(drive):
     return values
 
 
-def run(host, machine, app, steps, document=None, *, expect_exit=False):
+def run(host, machine, app, steps, document=None, *, expect_exit=False, command_line=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith(('NEO98_', 'NEOXP_'))}
     env.update(SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                NEO98_SETTINGS_DIR=str(machine / 'settings'), NEO98_LOG_DIR=str(machine / 'logs'),
@@ -44,7 +45,9 @@ def run(host, machine, app, steps, document=None, *, expect_exit=False):
     standalone = (machine / 'C/.neoxp-standalone').is_file()
     args = [host, '--machine', machine, '--offline', '--no-microphone', '--exe', app,
             '--directory', 'C:\\' if standalone else r'C:\My Documents']
-    if document:
+    if command_line:
+        args.extend(['--command', command_line])
+    elif document:
         args.extend(['--command', app + ' C:\\' + document])
     result = subprocess.run(args, env=env, cwd=machine, capture_output=True, timeout=45)
     log = result.stdout.decode(errors='replace')
@@ -77,6 +80,19 @@ def exercise(root, host, standalone=False):
             if any((drive / 'WINDOWS' / path).exists() for path in ('SYSTEM.DAT', 'USER.DAT', 'SYSTEM/CP_1252.NLS')):
                 raise ValueError('Unexpected legacy runtime files on the XP drive')
             hives = hive_digests(drive)
+            pinball = drive / 'Program Files/Windows NT/Pinball/PINBALL.EXE'
+            if pinball.is_file():
+                if pinball.resolve() != pinball:
+                    raise ValueError('Unexpected link to the installed executable')
+                title = '3D Pinball for Windows - Space Cadet'
+                log = run(host, machine, r'C:\Program Files\Windows NT\Pinball\PINBALL.EXE', [
+                    '0:wait=|' + title, '0.6:tops=1', '2:tops=1', '2.4:keydown=12',
+                    '2.5:key=73', '2.6:keyup=12', '4:menu=quit'], expect_exit=True)
+                frames = re.findall(r'NEO98 HOST top .*visible=1 .*title=' + re.escape(title), log)
+                if (len(frames) != 2 or 'MessageBoxA' in log or 'Unimplemented API' in log
+                        or r'dll mapped c:\windows\system32\msvcrt.dll ' not in log.lower()):
+                    raise AssertionError('Installed Pinball failed startup or clean exit')
+                print('PASS XP-only Pinball startup and clean exit')
         note = drive / 'npcheck.txt'
         if note.exists() or note.is_symlink():
             raise ValueError('npcheck.txt already exists in the test profile')

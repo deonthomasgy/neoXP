@@ -5,12 +5,12 @@
 
 // Draw on the actual window DC. CopySurface handles palette conversion,
 // window origins, visibility, clipping and separate host window surfaces.
-inline bool LunaPart(Gdi::HDC dc, XpLuna::Part id, const Gdi::RECT &rect, int state = 0)
+inline bool LunaPreviewPart(Gdi::HDC dc, XpLuna::Part id, const Gdi::RECT &rect, int state = 0)
 {
     const auto &image = XpLuna::parts[id];
     // Some rectangles come from a guest UXTHEME call. Check coordinates
     // before the signed subtractions and keep the rasterization bounded.
-    if (!XpLuna::enabled || !image.bits || state < 0 || state >= image.states ||
+    if (!image.bits || state < 0 || state >= image.states ||
         rect.left < -32768 || rect.top < -32768 || rect.right > 32767 || rect.bottom > 32767 ||
         rect.right <= rect.left || rect.bottom <= rect.top) return false;
     const int width = rect.right-rect.left, height = rect.bottom-rect.top;
@@ -39,4 +39,8 @@ inline bool LunaPart(Gdi::HDC dc, XpLuna::Part id, const Gdi::RECT &rect, int st
     }
     delete[] pixels;
     return ok;
+}
+inline bool LunaPart(Gdi::HDC dc, XpLuna::Part id, const Gdi::RECT &rect, int state = 0)
+{
+    return XpLuna::enabled && LunaPreviewPart(dc,id,rect,state);
 }

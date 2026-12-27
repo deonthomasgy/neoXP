@@ -276,7 +276,8 @@ class Drive final : public Volume::Backend
         Place place;
         if (!Locate(absolute, place, true) || !place.record)
             return false;
-        return Describe(*place.record, place.host, out, xp_only) || place.record->tombstone;
+        return Describe(*place.record, place.host, out, xp_only, place.relative.find('\\') == std::string::npos)
+               || place.record->tombstone;
     }
     // The host file behind a guest path; empty when there is none.
     std::string HostFile(const char *absolute)
@@ -295,7 +296,7 @@ class Drive final : public Volume::Backend
         if (!folder || index >= folder->records.size())
             return false;
         const auto &record = folder->records[index];
-        Describe(record, place.host + "/" + OnDisk(*folder, record.name), out, xp_only);
+        Describe(record, place.host + "/" + OnDisk(*folder, record.name), out, xp_only, place.relative.empty());
         return true;
     }
     U Read(const char *absolute, U offset, void *buffer, U size, U &done) override
@@ -843,18 +844,21 @@ class Drive final : public Volume::Backend
         if (values[0].tv_sec && values[1].tv_sec)
             utimes(path.c_str(), values);
     }
-    static bool Describe(const Record &record, const std::string &host, Volume::Entry &out, bool xp_only = false)
+    static bool Describe(const Record &record, const std::string &host, Volume::Entry &out,
+                         bool xp_only = false, bool at_root = false)
     {
         out = Volume::Entry{};
         snprintf(out.name, sizeof out.name, "%s", record.name.c_str());
         snprintf(out.alias, sizeof out.alias, "%s", record.alias.c_str());
         out.attributes = record.attributes;
         // The XP folder copy cannot preserve NTFS Hidden and System bits.
-        // Restore them in the guest view so Explorer doesn't treat a
-        // StartUp folder's desktop.ini as a logon program. Do not change
+        // Restore them in the guest view for root boot files and folder
+        // settings, including desktop.ini in StartUp. Do not change
         // the original file, POSIX flags or the profile's saved index.
         if (xp_only && !(out.attributes & 16) &&
-            (Same(record.name,"desktop.ini") || Same(record.name,".neoxp-standalone")))
+            (Same(record.name,"desktop.ini") ||
+             (at_root && (Same(record.name,".neoxp-standalone") || Same(record.name,"boot.ini") ||
+                          Same(record.name,"ntdetect.com") || Same(record.name,"ntldr")))))
             out.attributes = (out.attributes & ~128u) | 6u;
         out.tombstone = record.tombstone;
         out.opaque = record.opaque && !record.tombstone;

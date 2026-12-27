@@ -15,6 +15,10 @@
         if (!narrow(a[0], false, ~0u, true)) return false;
         result = Api("LoadLibraryExA", a);
         return true;
+    API_CASE("CreateSemaphoreW")
+        if (!narrow(a[3], false, ~0u, true)) return false;
+        ansi = "CreateSemaphoreA";
+        break;
     API_CASE("CreateMutexW")
         if (!narrow(a[2])) return false;
         ansi = "CreateMutexA";
@@ -22,6 +26,18 @@
     API_CASE("OpenEventW")
         if (!narrow(a[2])) return false;
         ansi = "OpenEventA";
+        break;
+    API_CASE("GetCurrentDirectoryW") {
+        const unsigned capacity = a[0], dest = a[1];
+        if (capacity > 32768 || (capacity && (!dest || !(a[1] = scratch.Make(capacity))))) return false;
+        result = Api("GetCurrentDirectoryA", a);
+        return !result || result >= capacity || widen(dest, a[1], capacity);
+    }
+    API_CASE("GetPrivateProfileIntW")
+        // XP uses a nonzero sentinel for absent desktop.ini text and
+        // background colors. Preserve it when translating the lookup.
+        if (!narrow(a[0]) || !narrow(a[1]) || !narrow(a[3], false, ~0u, true)) return false;
+        ansi = "GetPrivateProfileIntA";
         break;
     API_CASE("GetPrivateProfileStringW")
         if (!a[0] || !a[1] || !narrow(a[0]) || !narrow(a[1]) || !narrow(a[2]) ||
@@ -144,6 +160,12 @@
         return true;
     }
     API_CASE("SystemParametersInfoW") {
+        if (a[0] == 0x14) { // SPI_SETDESKWALLPAPER
+            // Preserve USER's special reload and resize sentinels.
+            if (a[2] < 0xfffffffeu && !narrow(a[2], false, ~0u, true)) return false;
+            ansi = "SystemParametersInfoA";
+            break;
+        }
         if (a[0] == 0x1f) { // SPI_GETICONTITLELOGFONT
             const unsigned dest = a[2];
             if (!dest || a[1] < 92) return false;
@@ -256,7 +278,31 @@
         if (a[1] == 0x1a && a[3]) return false; // WM_SETTINGCHANGE may carry text
         ansi = "SendNotifyMessageA";
         break;
+    API_CASE("CreateProcessW") {
+        if (!XpRuntime::standalone || strcasecmp(modules[0].path,"C:\\WINDOWS\\explorer.exe"))
+            return false;
+        // ShellExecute supplies a normal STARTUPINFO with an inherited
+        // environment. Explicit Unicode environment blocks need a separate
+        // conversion and are unsupported here.
+        if ((a[5] & 0x400) && a[6]) { result = 0; last_error = 50; return true; }
+        unsigned startup[17] = {};
+        if (!a[8] || !Read(a[8], startup, sizeof startup) || startup[0] != sizeof startup)
+            return false;
+        for (unsigned *p : {a, a + 1, a + 7, startup + 1, startup + 2, startup + 3})
+            if (!narrow(*p, false, ~0u, true)) { last_error = 1113; result = 0; return true; }
+        if (!a[0]) return false;
+        const char *exe = ReadString(a[0]);
+        if (strcasecmp(exe,"C:\\WINDOWS\\explorer.exe") && strcasecmp(exe,XpCompat::Rundll) &&
+            !XpCompat::DesktopProgram(exe))
+            return false;
+        a[8] = scratch.Make(sizeof startup);
+        if (!a[8] || !Store(a[8], startup, sizeof startup)) return false;
+        a[5] &= ~0x400u;
+        ansi = "CreateProcessA";
+        break;
+    }
+    API_CASE("InsertMenuW")
     API_CASE("ModifyMenuW")
         if (!(a[2] & 0x904) && !narrow(a[4])) return false;
-        ansi = "ModifyMenuA";
+        ansi = API_IS(name,"InsertMenuW") ? "InsertMenuA" : "ModifyMenuA";
         break;

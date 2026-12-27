@@ -12,6 +12,7 @@
 #include "host_xp_registry.h"
 #include "../src/files.h"
 #include "../src/registry.h"
+#include "../src/xp_luna.h"
 #include "../src/win98_version_info.h"
 #include <cstdio>
 #include <cstring>
@@ -82,8 +83,16 @@ inline bool Start(FILE *output = stdout, bool xp_profile = false, bool xp_only =
                                HostXpRegistry::View{file.data(),unsigned(file.size())}.dword(
                                    Win98VersionInfo::Long(file.data(),60)) == 0x4550;
                     };
-                    nt.display = !xp_only && nt.display && image(XpDisplay::panel) &&
-                                 image(XpDisplay::theme) && image("C:\\WINDOWS\\SYSTEM\\SHELL32.DLL");
+                    const char *shell = xp_only ? "C:\\WINDOWS\\system32\\SHELL32.DLL" :
+                                                  "C:\\WINDOWS\\SYSTEM\\SHELL32.DLL";
+                    nt.display = nt.display && image(XpDisplay::panel) && image(XpDisplay::theme) && image(shell);
+                    if (nt.display && ReadGuestFile(session,"C:\\Documents and Settings\\Default User\\NTUSER.DAT",file)) {
+                        const HostXpRegistry::Hive hive(file);
+                        const auto appearance = hive.child(hive.child(hive.root,"Control Panel"),"Appearance");
+                        const auto data = hive.value(hive.child(appearance,"Schemes"),"Windows Classic",3);
+                        if (data.n == sizeof nt.classic && data.dword(0) == 2)
+                            memcpy(nt.classic,data.p,sizeof nt.classic);
+                    }
                     hives.nt = &nt;
                     XpNt::version = nt.version;
                     fprintf(output,"neoXP NT registry: version %u.%u.%u SP%u, %u settings\n",
@@ -101,6 +110,19 @@ inline bool Start(FILE *output = stdout, bool xp_profile = false, bool xp_only =
     Registry::StartFrom(nullptr);
     const unsigned error = Registry::SystemInitializationError();
     XpDisplay::available = !error && store.start.source == 2 && nt.display;
+    XpDisplay::luna = XpDisplay::available && XpLuna::enabled && XpDisplay::supported_style;
+    if (XpDisplay::luna) {
+        auto &reg = Registry::System();
+        unsigned key = 0;
+        bool created = false;
+        const Registry::Value *value = nullptr;
+        if (!reg.Open(reg.roots[1],XpDisplay::manager,false,key,created) &&
+            !reg.Query(key,"ThemeActive",value) && value && value->type == 1 && value->data &&
+            value->size == 2 && value->data[0] == '0' && !value->data[1])
+            XpLuna::enabled = XpLuna::start_panel = false;
+    }
+    if (xp_profile)
+        fprintf(output,"neoXP visual style: %s\n",XpLuna::enabled ? "Windows XP (Luna Blue)" : "Classic");
     static const char *const sources[] = {"nothing", "image", "hives C:\\WINDOWS\\SYSTEM.DAT C:\\WINDOWS\\USER.DAT"};
     fprintf(output, "NEO98 HOST registry starts from %s keys=%u values=%u lan=%u error=%u\n",
            xp_only ? "XP SYSTEM and SOFTWARE" : sources[store.start.source < 3 ? store.start.source : 0], store.start.keys, store.start.values,

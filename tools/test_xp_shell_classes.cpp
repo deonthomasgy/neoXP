@@ -35,4 +35,26 @@ int main()
         for (const auto &other : XpShell::Installed)
             assert(&entry == &other || std::memcmp(entry.id, other.id, sizeof id));
     }
+
+    unsigned pidl[] = {0x501f0014,0x20d04fe0,0x10693aea,0x0008d8a2,0x9d30302b,0x12340000};
+    auto read = [&](unsigned p, void *out, unsigned size) {
+        if (p < 100 || size > 22 || p - 100 > 22 - size) return false;
+        std::memcpy(out,reinterpret_cast<unsigned char *>(pidl) + (p - 100),size);
+        return true;
+    };
+    assert(XpShell::DesktopFolder(100,read) == 17);
+    assert(!XpShell::DesktopFolder(0,read) && !XpShell::DesktopFolder(~0u - 5,read));
+    pidl[0] = 0x801f0014;
+    assert(XpShell::DesktopFolder(100,read) == 17);
+    assert(XpShell::Parse(u"{450d8fba-ad25-11d0-98a8-0800361b1103}", id));
+    std::memcpy(pidl+1,id,sizeof id);
+    assert(XpShell::DesktopFolder(100,read) == 5);
+    for (unsigned i = 0; i < 6; ++i) {
+        pidl[i] ^= 1;
+        assert(!XpShell::DesktopFolder(100,read));
+        pidl[i] ^= 1;
+    }
+    assert(XpShell::Parse(u"{645ff040-5081-101b-9f08-00aa002f954e}", id));
+    std::memcpy(pidl+1,id,sizeof id);
+    assert(!XpShell::DesktopFolder(100,read)); // Recycle Bin has no standalone provider yet.
 }

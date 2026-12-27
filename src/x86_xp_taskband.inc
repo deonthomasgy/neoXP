@@ -11,7 +11,7 @@
             const unsigned title = String("neoXP Standalone");
             const unsigned text = String("This command is unavailable in the standalone preview. "
                                          "Open neoXP directly to use the compatibility desktop.");
-            const unsigned args[] = {a[0],text,title,0x40};
+            const unsigned args[] = {a[0],text,title,0x10040};
             if (title && text) MessageBoxApi("MessageBoxA",args);
             if (title) Free(title);
             if (text) Free(text);
@@ -20,16 +20,42 @@
         if (XpRuntime::standalone && !strcmp(host,"SHELLDLL_DefView") &&
             XpLuna::Class(User::Parent(a[0]),"Progman")) {
             unsigned notify[4] = {};
-            if (a[3] && virtual_memory.Access(a[3],sizeof notify,false) && Read(a[3],notify,sizeof notify) &&
-                User::Parent(notify[0]) == a[0] && XpLuna::Class(notify[0],"SysListView32")) {
-                // A double click first sends NM_DBLCLK, then LVN_ITEMACTIVATE.
-                // Consume the former and notify the user only once.
-                if (int(notify[2]) == -3 && notify[3] != ~0u) return 1;
-                if (int(notify[2]) == -4 || (int(notify[2]) == -114 && notify[3] != ~0u))
-                    return unsupported();
+            auto read = [&](unsigned p, void *out, unsigned size) {
+                return virtual_memory.Access(p,size,false) && Read(p,out,size);
+            };
+            if (!a[3] || !read(a[3],notify,12) || User::Parent(notify[0]) != a[0] ||
+                !XpLuna::Class(notify[0],"SysListView32")) return 0;
+            // Both NM_DBLCLK and NM_RETURN precede LVN_ITEMACTIVATE.
+            // Resolve its actual item once, regardless of the input method.
+            const int code = int(notify[2]);
+            if (code == -3 || code == -4) return 1;
+            if (code != -114 || !read(a[3]+12,notify+3,4) || notify[3] == ~0u) return 0;
+            unsigned item[16] = {4,notify[3]}; // LVIF_PARAM
+            const unsigned mem = Allocate(sizeof item);
+            if (!mem) return unsupported();
+            const bool ok = Store(mem,item,sizeof item) && Send(notify[0],0x104b,0,mem) && // LVM_GETITEMW
+                            Read(mem,item,sizeof item);
+            const unsigned folder = ok ? XpShell::DesktopFolder(item[8],read) : 0;
+            // Resolve My Documents through the XP shell's profile. Invoking
+            // the virtual desktop item directly needs the missing extension
+            // broker, while its canonical PIDL uses the normal Folder verb.
+            const unsigned shell = FindModule("SHELL32.DLL");
+            const unsigned special = ModuleProcedure(shell,"SHGetSpecialFolderLocation",0);
+            const unsigned release = ModuleProcedure(shell,nullptr,155); // ILFree
+            const unsigned open = ModuleProcedure(shell,"ShellExecuteExW",0);
+            const unsigned get[] = {a[0],folder,mem};
+            bool shown = false;
+            if (folder && special && release && open && !Call(special,get,3)) {
+                const unsigned pidl = Read32(mem);
+                // SHELLEXECUTEINFOW, SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI
+                const unsigned info[15] = {60,0x40c,a[0],0,0,0,0,1,0,pidl};
+                shown = pidl && Store(mem,info,sizeof info) && Call(open,&mem,1);
+                if (pidl) Call(release,&pidl,1);
             }
-            return 0;
+            Free(mem);
+            return shown ? 1 : unsupported();
         }
+        if (!XpLuna::enabled) return 0;
         if (!strcmp(host,"MSTaskSwWClass")) {
             // XP gives each toolbar button I_IMAGENONE and supplies the
             // target HWND at the start of its custom-draw item data. The
@@ -74,8 +100,10 @@
             return 1;
         }
         const auto place = startPlace(item[8]);
-        if (XpRuntime::standalone && place.icon) return unsupported();
         const auto command = place.command;
+        if (command == XpStart::Action::Folder) return 0; // Explorer's own namespace handler
+        if (XpRuntime::standalone && place.icon && command != XpStart::Action::Run)
+            return unsupported();
         if (command == XpStart::Action::None) return 0;
         const unsigned tray = User::FindWindow("Shell_TrayWnd", nullptr);
         if (!tray || User::WindowProcess(tray) != process_id) return 0;

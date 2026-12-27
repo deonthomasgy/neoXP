@@ -109,7 +109,17 @@ void software() {
         f.string("ProductName","Windows XP Home Edition"),f.string("Ignored","not imported")});
     auto nt = f.key("windows nt",{cv},{},"lf",true);
     auto cmd = f.key("{2559A1F3-21D7-11D4-BDAF-00C04F60B9F0}",{},{f.string("","Run...")});
-    auto classes = f.key("Classes",{f.key("CLSID",{cmd})});
+    auto association = [&](const char *name, const char *verb, const char *command) {
+        auto open = f.key(verb,{f.key("command",{},{f.string("",command)})});
+        return f.key(name,{f.key("shell",{open})});
+    };
+    auto classes = f.key("Classes",{
+        f.key("CLSID",{cmd}),
+        f.key(".exe",{},{f.string("","exefile")}),
+        association("exefile","open","\"%1\" %*"),
+        association("cplfile","cplopen","different.exe"),
+        association("Folder","open","%SystemRoot%\\Explorer.exe /idlist,%I,%L"),
+    });
     f.root(f.key("ROOT",{f.key("microsoft",{nt},{},"lh"),classes},{},"ri"));
     XpNt::Profile p{};
     assert(Software(f.file,p) && p.count == 5);
@@ -118,6 +128,16 @@ void software() {
     assert(!field(p,XpNt::Profile::current,"Ignored"));
     const auto run = field(p,"Software\\Classes\\CLSID\\{2559A1F3-21D7-11D4-BDAF-00C04F60B9F0}","");
     assert(run && !strcmp(run,"Run..."));
+    auto shell = [&](const char *path) -> const char * {
+        for (unsigned i=0; i<p.shell_count; ++i)
+            if (!strcmp(p.shell[i].path,path)) return p.shell[i].text;
+        return nullptr;
+    };
+    const char *open = shell("Software\\Classes\\exefile\\shell\\open\\command");
+    assert(open && !strcmp(open,"\"%1\" %*"));
+    assert(!shell("Software\\Classes\\cplfile\\shell\\cplopen\\command"));
+    const char *folder = shell("Software\\Classes\\Folder\\shell\\open\\command");
+    assert(folder && !strcmp(folder,"C:\\WINDOWS\\Explorer.exe /idlist,%I,%L"));
     const unsigned data = View{f.file.data(),unsigned(f.file.size())}.dword(Fixture::body(version)+8);
     f.put(Fixture::body(data),'6',2);
     XpNt::Profile other{};

@@ -5,6 +5,23 @@
 // These are views into persistent data owned by the native host. Other
 // frontends leave the table empty, retaining their original USER behaviour.
 namespace XpLuna {
+// The installed NormalColor / NormalSize renderer and its preview use
+// the same palette and non-client metrics even with Classic selected.
+inline constexpr unsigned colors[] = {
+    0xd4d0c8,0x004e98,0x0054e3,0x7a96df,0xffffff,
+    0xffffff,0x000000,0x000000,0x000000,0xffffff,
+    0xd4d0c8,0xd4d0c8,0x808080,0x316ac5,0xffffff,
+    0xece9d8,0xaca899,0xaca899,0x000000,0xd8e4f8,
+    0xffffff,0x716f64,0xf1efe2,0x000000,0xffffe1,
+    0xb5b5b5,0x000080,0x3d95ff,0x9db9eb,0x316ac5,0xece9d8
+};
+inline constexpr unsigned border = 1, scroll = 17, caption_width = 23, caption_height = 25,
+                          small_caption = 17, menu = 19;
+struct Font { const char *face; int points; unsigned weight; };
+inline constexpr Font fonts[] = {
+    {"Trebuchet MS",10,700}, {"Tahoma",8,700}, {"Tahoma",8,400},
+    {"Tahoma",8,400}, {"Tahoma",8,400}, {"Tahoma",8,400}
+};
 enum Part {
     Caption, Maximized, SmallCaption, Left, Right, Bottom, CaptionButton, CloseButton,
     Close, Minimize, Maximize, Restore, Help, Button, Check, Radio, Tab, Pane,

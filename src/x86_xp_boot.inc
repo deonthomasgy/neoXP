@@ -3,11 +3,19 @@
 // The guest still needs a process-local COM service and user environment.
 // This file is included in XpExplorerApi and entered only through the
 // XP-only import table in x86_xp_boot_imports.inc.
+    API_CASE("SaferGetPolicyInformation") {
+        // No NT software restriction policy service is mounted. Report
+        // an unsupported query without supplying a guest policy value.
+        last_error = 120; // ERROR_CALL_NOT_IMPLEMENTED
+        return 0;
+    }
     API_CASE("ShellDDEInit") {
         // Standalone has no shell DDE clients or external broker.
         last_error = 120;
         return 0;
     }
+    // Only in-process COM servers are available on the XP-only desktop.
+    API_CASE("CoInitializeSecurity") return 0x80004001; // E_NOTIMPL
     API_CASE("CoInitializeEx")
     API_CASE("CoUninitialize")
     API_CASE("OleInitialize")
@@ -80,7 +88,25 @@
             const unsigned args[16] = {f.object,a[1],a[3],a[4]};
             return Call(create,args,4);
         }
-        if (const auto *path = (a[2] & 1) ? XpShell::Server(id) : nullptr) {
+        const auto *path = (a[2] & 1) ? XpShell::Server(id) : nullptr;
+        if (!path && (a[2] & 1) && XpDisplay::available && FindModule(XpDisplay::panel) != Missing) {
+            char16_t cls[39] = {};
+            XpShell::Format(id,cls);
+            constexpr char16_t servers[][39] = {
+                u"{3FC0B520-68A9-11D0-8D77-00C04FD70822}", // Display Background page
+                u"{7487CD30-F71A-11D0-9EA7-00805F714772}", // Background Thumbnail Generator
+                u"{75048700-EF1F-11D0-9888-006097DEACF9}"  // ActiveDesktop
+            };
+            for (auto &key : servers) if (!memcmp(cls,key,sizeof cls)) path = XpShell::Shell;
+            constexpr char16_t preview[] = u"{B7BBD408-F09C-4AA8-B65E-A00B8FE0F0B9}";
+            if (!memcmp(cls,preview,sizeof cls)) path = XpDisplay::theme;
+            for (auto key : XpDisplay::classes) {
+                unsigned i=0;
+                while (i<38 && cls[i] == key[i]) ++i;
+                if (i==38) path=XpDisplay::theme;
+            }
+        }
+        if (path) {
             const unsigned mem = Allocate(64);
             if (!mem) return 0x8007000e;
             Store(mem,path,strlen(path)+1);
@@ -129,6 +155,11 @@
     }
     API_CASE("GetSystemDefaultUILanguage") return Api("GetSystemDefaultLangID",a);
     API_CASE("PrivateExtractIconsW") return ShellIconApi(name,a);
+    API_CASE("PrivateExtractIconExW") {
+        unsigned result = 0;
+        if (!XpUnicodeApi(name,a,result)) { last_error = 87; return 0; }
+        return result;
+    }
     API_CASE("CoTaskMemAlloc")
     API_CASE("CoTaskMemRealloc")
     API_CASE("CoTaskMemFree") {
@@ -585,4 +616,145 @@
                 if (const unsigned release = Read32(table + 8)) Call(release, &owner, 1);
         }
         return 0;
+    }
+    API_CASE("CoRegisterInitializeSpy") {
+        // COM initialization observers and cross-apartment notifications
+        // are not available in the standalone, process-local COM service.
+        const unsigned cookie[2] = {};
+        if (!a[0] || !a[1] || !virtual_memory.Access(a[1], sizeof cookie, true) ||
+            !Store(a[1], cookie, sizeof cookie)) return 0x80070057;
+        return 0x80004001;
+    }
+    API_CASE("CoRevokeInitializeSpy") return 0x80004001;
+    API_CASE("WNetOpenEnumW") {
+        // There is no mapped-drive provider in the standalone profile.
+        const unsigned none = 0;
+        if (!a[4] || !virtual_memory.Access(a[4], 4, true) || !Store(a[4], &none, 4))
+            return 87;
+        return 1222; // ERROR_NO_NETWORK
+    }
+    API_CASE("WNetCloseEnum")
+    API_CASE("WNetEnumResourceW") return 6; // No enumeration handle was issued.
+    API_CASE("GetCurrentThemeName") return XpNtApi(name, a);
+    API_CASE("XPFolderMessage") {
+        // The XP folder menu sends WM_SETREDRAW(FALSE) before rebuilding
+        // its bands but does not re-enable drawing on the legacy toolbar.
+        // Keep just the menu band live for TB_AUTOSIZE.
+        if (a[1] == 11 && !a[2] && (User::Style(a[0]) & 0x4000) &&
+            XpLuna::Class(a[0],"ToolbarWindow32")) {
+            const unsigned bar = User::Parent(a[0]), worker = User::Parent(bar);
+            if (XpLuna::Class(bar,"ReBarWindow32") && XpLuna::Class(worker,"WorkerW") &&
+                XpLuna::Class(User::Parent(worker),"CabinetWClass")) return 0;
+        }
+        // System32's common controls predate LV_VIEW_TILE. Use their
+        // large-icon view and the installed shell's shared image lists.
+        if (a[1] == 0x108e && a[2] == 4 && XpLuna::Class(a[0],"SysListView32") &&
+            XpLuna::Class(User::Parent(a[0]),"SHELLDLL_DefView")) {
+            const unsigned get = ModuleProcedure(FindModule("SHELL32.DLL"),"Shell_GetImageLists",0);
+            const unsigned out = get ? Allocate(8) : 0;
+            if (!out) return ~0u;
+            const unsigned lists[] = {out, out+4};
+            const bool ok = Call(get,lists,2) && Read32(out) && Read32(out+4);
+            if (ok) {
+                Send(a[0],0x1003,0,Read32(out));
+                Send(a[0],0x1003,1,Read32(out+4));
+            }
+            Free(out);
+            return ok ? 1 : ~0u;
+        }
+        unsigned result = 0;
+        return XpUnicodeApi("SendMessageW",a,result) ? result : 0;
+    }
+    API_CASE("CM_Get_Device_Interface_List_Size_ExW")
+    API_CASE("CM_Get_Device_Interface_List_ExW") {
+        // The mounted C tree is a virtual volume with no underlying NT
+        // device interface. Expose an empty local MULTI_SZ to Explorer.
+        const bool size = API_IS(name,"CM_Get_Device_Interface_List_Size_ExW");
+        if (a[size ? 4 : 5]) return 19; // CR_FAILURE: no remote machine
+        const unsigned guid = a[size ? 1 : 0];
+        if (!guid || !virtual_memory.Access(guid,16,false)) return 3;
+        if (!size && !a[3]) return 26; // CR_BUFFER_SMALL
+        const unsigned value = size ? 1 : 0;
+        const unsigned target = a[size ? 0 : 2], bytes = size ? 4 : 2;
+        return target && virtual_memory.Access(target,bytes,true) && Store(target,&value,bytes) ? 0 : 3;
+    }
+
+    API_CASE("XPImageListCreate") {
+        const unsigned create = ModuleProcedure(FindModule("COMCTL32.DLL"),"ImageList_Create",0);
+        // The 5.x control rejects ILC_MIRROR | ILC_PERITEMMIRROR. Keep the
+        // original pixel format, mask and allocation sizes for the LTR bar.
+        const unsigned flags = a[2] == 0xa021 ? 0x21u : a[2];
+        const unsigned args[] = {a[0],a[1],flags,a[3],a[4]};
+        return create ? Call(create,args,5) : 0;
+    }
+    API_CASE("XPImageListAdd") {
+        const unsigned add = ModuleProcedure(FindModule("COMCTL32.DLL"),"ImageList_AddMasked",0);
+        if (!add) return ~0u;
+        // XP's 32-bit toolbar strips use alpha. The v5 list builds a
+        // monochrome mask by colour instead. Convert transparent pixels to
+        // the requested key on this writable input bitmap, retaining opaque
+        // black outlines. ImageList_AddMasked also modifies its input.
+        if (a[2] == 0xff00ff && Gdi::HasDibBitmap(a[1])) {
+            unsigned bm[6] = {};
+            const unsigned info = Allocate(sizeof bm);
+            const unsigned query[16] = {a[1],sizeof bm,info};
+            const bool ok = info && Api("GetObjectA",query) == sizeof bm && Read(info,bm,sizeof bm);
+            if (info) Free(info);
+            if (ok && bm[4] == 0x200001 && bm[5] && bm[2] && bm[2] <= 64 &&
+                bm[1] >= bm[2] && bm[1] <= 4096 && !(bm[1] % bm[2]) && bm[3] == 4*bm[1]) {
+                const unsigned n = bm[1]*bm[2], bytes = n*4;
+                if (virtual_memory.Access(bm[5],bytes,true)) {
+                    std::vector<unsigned> pixels(n);
+                    if (Read(bm[5],pixels.data(),bytes)) {
+                        bool alpha = false;
+                        for (unsigned &p : pixels) {
+                            if (p >> 24) alpha = true;
+                            else p = a[2];
+                        }
+                        if (alpha) Store(bm[5],pixels.data(),bytes);
+                    }
+                }
+            }
+        }
+        return Call(add,a,3);
+    }
+    API_CASE("CreateFontW") {
+        unsigned result = 0;
+        if (!a[13]) return FontCreateApi("CreateFontA",a);
+        const unsigned p = Allocate(32);
+        if (!p) return 0;
+        const unsigned cvt[16] = {0,0,a[13],~0u,p,32,0,0};
+        if (Api("WideCharToMultiByte",cvt)) {
+            unsigned args[14] = {};
+            memcpy(args,a,sizeof args);
+            args[13] = p;
+            result = FontCreateApi("CreateFontA",args);
+            if (!result && a[0] == 11 && !a[1] && !a[2] && !a[3] && a[8] == 2 &&
+                !strcasecmp(ReadString(p),"Marlett")) {
+                // Without a TrueType driver COMCTL32 draws the numeral '6'
+                // on each dropdown. Give its 11px symbol request a tiny FNT
+                // with a blank default and a centred downward triangle.
+                constexpr unsigned bits = 118 + 3*4, face = bits + 11;
+                unsigned char font[face + 8] = {};
+                auto word = [&](unsigned off,unsigned x) {
+                    font[off] = x & 255;
+                    font[off+1] = x >> 8;
+                };
+                word(0,0x200); word(2,sizeof font);
+                word(0x44,8); word(0x46,96); word(0x48,96);
+                word(0x4a,11); word(0x53,400); font[0x55] = 2;
+                word(0x58,11); font[0x5a] = 0x31;
+                word(0x5b,5); word(0x5d,5);
+                font[0x5f] = '5'; font[0x60] = '6';
+                word(0x63,1); word(0x69,face); word(0x71,bits);
+                word(120,bits); word(122,5); word(124,bits); word(128,face);
+                font[bits+4] = 0xf8;
+                font[bits+5] = 0x70;
+                font[bits+6] = 0x20;
+                memcpy(font+face,"Marlett",8);
+                result = Gdi::CreateFontMemory(font,sizeof font);
+            }
+        }
+        Free(p);
+        return result;
     }

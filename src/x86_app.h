@@ -913,6 +913,7 @@ private:
     };
     bool ResolveResourceModule(unsigned handle, ResourceModule &);
     unsigned FindModule(const char *);
+    bool XpShellClient();
     unsigned ModuleIndex(unsigned, bool allow_unloading = false);
     // A dynamic load has no importing module, including after slot 32 fills.
     unsigned LoadModule(const char *, unsigned parent = ModuleCapacity);

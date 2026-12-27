@@ -3924,7 +3924,7 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
     const auto panel = xp_compatibility ? XpCompat::PanelCommand(executable_path,command) : std::string();
     if (!panel.empty()) {
         command = panel.c_str();
-        if (log) log("neoXP loading Windows XP System Properties from SYSTEM32\\SYSDM.CPL");
+        if (log) log("neoXP loading installed Windows XP Control Panel applet from SYSTEM32");
     }
     moto_racer = MotoRacer::Matches(executable_path, exe, length);
     command_line = moto_racer ? String(MotoRacer::CommandLine(executable_path, command).c_str())
@@ -5764,7 +5764,7 @@ unsigned Application::CallWindow(unsigned hwnd, unsigned message, unsigned wp, u
 unsigned Application::CallWindowProcedure(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned tail)
 {
     unsigned procedure = User::Procedure(hwnd), arguments[] = {hwnd, message, wp, lp};
-    if (message == 0x4e && xp_compatibility && XpLuna::enabled &&
+    if (message == 0x4e && xp_compatibility && (XpLuna::enabled || XpRuntime::standalone) &&
         !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
         XpExplorerApi("XPStartNotify", arguments)) return 0;
     if((procedure>=0x71000001&&procedure<=0x71000004)||procedure==0x71000006||procedure==0x7100000a)return CommonMessage(hwnd,message,wp,lp,procedure);

@@ -14,6 +14,9 @@ unsigned Application::XpExplorerImport(const char *dll, const char *name, unsign
         unsigned argc, ordinal = 0;
     };
     if (XpRuntime::standalone) {
+        // XP's own helper attaches the frame's lifetime to its shell
+        // thread. The 9x compatibility provider has no corresponding export.
+        if (Same(dll,"SHLWAPI.DLL") && name && !strcmp(name,"SHCreateThreadRef")) return 0;
         static constexpr Entry standalone[] = {
 #include "x86_xp_boot_imports.inc"
         };
@@ -195,6 +198,7 @@ unsigned Application::XpExplorerApi(ApiName name, const unsigned *a)
         const char *library = ReadString(a[0]);
         if (XpRuntime::standalone && (Same(library,"OLE32.DLL") || Same(library,"MPR.DLL") ||
             Same(library,"NETAPI32.DLL") || Same(library,"UXTHEME.DLL") ||
+            Same(library,"SETUPAPI.DLL") ||
             Same(library,"SHDOCVW.DLL") || Same(library,"BROWSEUI.DLL"))) {
             char target[64]; snprintf(target,sizeof target,"%s",library);
             return XpExplorerImport(target,ReadString(a[1]),0);

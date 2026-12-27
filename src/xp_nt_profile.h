@@ -20,6 +20,7 @@ inline char computer_name[256] = {};
 struct Profile {
     Version version;
     bool display = false;
+    char classic[712] = {}; // XP version 2 appearance scheme from Default User
     struct Entry {
         char path[96]; // also owns the selected Hardware Profiles\#### path
         const char *name;
