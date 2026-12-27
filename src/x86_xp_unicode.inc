@@ -174,6 +174,10 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
             last_error = 1113; // ERROR_NO_UNICODE_TRANSLATION
             return true;
         }
+        // XP opens shortcuts and wallpaper streams with FILE_SHARE_DELETE.
+        // Keep the read/write sharing bits. The guest store does not
+        // permit deletion of open files or implement delete-on-close.
+        if (XpRuntime::standalone && API_IS(name,"CreateFileW") && a[2] <= 7) a[2] &= ~4u;
         ansi = API_IS(name, "CreateFileW") ? "CreateFileA" :
                API_IS(name, "DeleteFileW") ? "DeleteFileA" : "GetFileAttributesA";
         break;
@@ -354,6 +358,14 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
     // embedded in the template are UTF-16 for either entry point.
     API_CASE("CreateDialogIndirectParamW") ansi = "CreateDialogIndirectParamA"; break;
     API_CASE("DialogBoxIndirectParamW") ansi = "DialogBoxIndirectParamA"; break;
+    API_CASE("SetWindowsHookExW")
+        // The XP menu band uses WH_GETMESSAGE to route clicks from
+        // BaseBar to its child menus. MSG has the same layout for A/W.
+        // Only handle the current guest Explorer thread.
+        if (!XpRuntime::standalone || a[0] != 3 || a[3] != ThreadId() ||
+            strcasecmp(modules[0].path,"C:\\WINDOWS\\explorer.exe")) return false;
+        ansi = "SetWindowsHookExA";
+        break;
     // USER already translated text before entering a subclass procedure.
     // Forwarding the message to the original control must preserve its buffer.
     API_CASE("CallWindowProcW") ansi = "CallWindowProcA"; break;

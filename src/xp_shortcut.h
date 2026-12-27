@@ -51,38 +51,4 @@ inline const char *Resolve(Files::Session &files, const Shortcut &pin)
     files.Close(handle);
     return found && LocalTarget(bytes.data(),size,pin.program) ? pin.program : nullptr;
 }
-
-// The shell copies the PIDLs supplied by IPinnedList. Retain their bytes,
-// never pointers into a guest allocation whose lifetime the shell controls.
-struct IdList {
-    unsigned size = 0;
-    unsigned char bytes[1024] = {};
-    template<class Reader> bool Read(unsigned address, Reader read)
-    {
-        size = 0;
-        if (!address || address > ~0u - sizeof bytes) return false;
-        for (unsigned i = 0; i <= sizeof bytes - 2; ) {
-            unsigned short n = 0;
-            if (!read(address+i,&n,2)) return false;
-            if (!n) {
-                if (!i || !read(address,bytes,i+2)) return false;
-                size = i+2;
-                return true;
-            }
-            if (n < 2 || n > sizeof bytes - i) return false;
-            i += n;
-        }
-        return false;
-    }
-};
-template<class Reader>
-const Shortcut *FromItem(unsigned entry, const IdList (&pins)[Count], Reader read)
-{
-    unsigned item[6];
-    IdList id;
-    if (!entry || !read(entry,item,sizeof item) || item[2] == ~0u || !id.Read(item[5],read)) return nullptr;
-    for (unsigned i=0; i<Count; ++i)
-        if (id.size == pins[i].size && !memcmp(id.bytes,pins[i].bytes,id.size)) return Installed+i;
-    return nullptr;
-}
 }

@@ -58,24 +58,7 @@ int main()
     write(entry + 24, ~0u - 1);
     assert(!resolve().icon);
 
-    // Match shell copies by the entire item list, independently of row
-    // order. The right-hand namespace list must never activate a pin.
     using namespace XpShortcut;
-    IdList pins[Count]{};
-    const unsigned char pidl[] = {4,0,1,2,5,0,3,4,5,0,0};
-    memcpy(memory + 320,pidl,sizeof pidl);
-    assert(pins[3].Read(320,read));
-    memcpy(memory + 352,pidl,sizeof pidl);
-    write(entry+20,352);
-    assert(!FromItem(entry,pins,read));
-    write(entry+8,0);
-    assert(FromItem(entry,pins,read) == Installed+3);
-    memory[360] ^= 1;
-    assert(!FromItem(entry,pins,read));
-    memory[352] = 1;
-    assert(!FromItem(entry,pins,read));
-    assert(!pins[3].Read(~0u-1,read) && !pins[3].size);
-
     // A synthetic local Shell Link with an ID list and an ANSI LinkInfo.
     memset(memory,0,sizeof memory);
     write(0,76);

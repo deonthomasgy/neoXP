@@ -184,7 +184,7 @@ inline bool DisplayPages(const Hive &hive, View classes)
 // Restrict shell defaults to file associations, desktop namespace
 // identifiers and their display metadata. Never copy arbitrary open
 // commands, extension servers or executable paths from the hive.
-inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile)
+inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging)
 {
     using Entry = XpNt::Profile::ShellEntry;
     auto field = [&](View key, const char *path, const char *name, const char *expected = nullptr) {
@@ -228,6 +228,17 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile)
         entry.type=type;
         ++profile.shell_count;
     };
+    // Explorer merges the user's shortcuts with the machine-wide ones.
+    // XP stores the expanded guest paths in Shell Folders. Only project
+    // those local paths into User Shell Folders, without using the host's
+    // environment to expand %ALLUSERSPROFILE%.
+    auto version = hive.root;
+    for (const char *key : {"Microsoft","Windows","CurrentVersion"}) version = hive.child(version,key);
+    const auto explorer = hive.child(version,"Explorer");
+    const auto common = hive.child(explorer,"Shell Folders");
+    constexpr char userFolders[] = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
+    field(common,userFolders,"Common Start Menu","C:\\Documents and Settings\\All Users\\Start Menu");
+    field(common,userFolders,"Common Programs","C:\\Documents and Settings\\All Users\\Start Menu\\Programs");
     const auto classes = hive.child(hive.root,"Classes");
     const auto executables = hive.child(classes,"exefile");
     field(hive.child(classes,".exe"),"Software\\Classes\\.exe","","exefile");
@@ -241,9 +252,9 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile)
     field(hive.child(hive.child(hive.child(panels,"shell"),"cplopen"),"command"),
           "Software\\Classes\\cplfile\\shell\\cplopen\\command","",
           "rundll32.exe shell32.dll,Control_RunDLL \"%1\",%*");
-    auto paths = hive.root;
-    for (const char *key : {"Microsoft","Windows","CurrentVersion","App Paths"})
-        paths = hive.child(paths,key);
+    if (imaging)
+        field(version,"Software\\Microsoft\\Windows\\CurrentVersion","WallPaperDir","C:\\WINDOWS\\Web\\Wallpaper");
+    auto paths = hive.child(version,"App Paths");
     field(hive.child(paths,"pinball.exe"),
           "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\pinball.exe","",
           "C:\\Program Files\\Windows NT\\Pinball\\pinball.exe");
@@ -262,10 +273,23 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile)
     field(hive.child(links,"CLSID"),"Software\\Classes\\lnkfile\\CLSID","");
     field(hive.child(hive.child(links,"shellex"),"IconHandler"),
           "Software\\Classes\\lnkfile\\shellex\\IconHandler","");
-    auto space = hive.root;
-    for (const char *key : {"Microsoft","Windows","CurrentVersion","Explorer","Desktop","NameSpace"})
-        space = hive.child(space,key);
+    const auto space = hive.child(hive.child(explorer,"Desktop"),"NameSpace");
     const auto ids = hive.child(classes,"CLSID");
+    // These two marker keys let XP's own Shell Link provide the default
+    // verb for a shortcut. Never import arbitrary extension handlers.
+    constexpr char link[] = "{00021401-0000-0000-C000-000000000046}";
+    const auto handlers = hive.child(hive.child(links,"shellex"),"ContextMenuHandlers");
+    const auto extensions = hive.child(hive.child(ids,link),"shellex");
+    if (hive.child(handlers,link).n && hive.child(extensions,"MayChangeDefaultMenu").n &&
+        profile.shell_count + 2 <= sizeof profile.shell / sizeof(Entry)) {
+        for (const char *marker : {
+                "Software\\Classes\\lnkfile\\shellex\\ContextMenuHandlers\\{00021401-0000-0000-C000-000000000046}",
+                "Software\\Classes\\CLSID\\{00021401-0000-0000-C000-000000000046}\\shellex\\MayChangeDefaultMenu"}) {
+            auto &entry = profile.shell[profile.shell_count++];
+            entry = {};
+            std::strcpy(entry.path,marker);
+        }
+    }
     for (const char *id : {
             "{00021401-0000-0000-C000-000000000046}", // Shortcut
             "{20D04FE0-3AEA-1069-A2D8-08002B30309D}", // Computer
@@ -293,7 +317,7 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile)
     }
 }
 
-inline bool Software(const Bytes &data, XpNt::Profile &profile)
+inline bool Software(const Bytes &data, XpNt::Profile &profile, bool imaging = false)
 {
     const Hive hive(data);
     auto key = hive.child(hive.child(hive.child(hive.root,"Microsoft"),"Windows NT"),"CurrentVersion");
@@ -317,7 +341,7 @@ inline bool Software(const Bytes &data, XpNt::Profile &profile)
     // their display names. Do not replace any of the guest's COM servers.
     const auto commands = hive.child(hive.child(hive.root,"Classes"),"CLSID");
     profile.display = DisplayPages(hive,commands);
-    ShellDefaults(hive,profile);
+    ShellDefaults(hive,profile,imaging);
     for (const char *clsid : {"{2559A1F0-21D7-11D4-BDAF-00C04F60B9F0}",
                               "{2559A1F1-21D7-11D4-BDAF-00C04F60B9F0}",
                               "{2559A1F3-21D7-11D4-BDAF-00C04F60B9F0}"}) {

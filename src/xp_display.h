@@ -14,6 +14,8 @@ inline constexpr char style[] = "C:\\WINDOWS\\Resources\\Themes\\Luna\\luna.msst
 inline constexpr char manager[] = "Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager";
 inline constexpr char panel[] = "C:\\WINDOWS\\system32\\desk.cpl";
 inline constexpr char theme[] = "C:\\WINDOWS\\system32\\themeui.dll";
+inline constexpr char viewer[] = "C:\\WINDOWS\\system32\\shimgvw.dll";
+inline constexpr char imaging[] = "C:\\WINDOWS\\WinSxS\\x86_Microsoft.Windows.GdiPlus_6595b64144ccf1df_1.0.2600.5512_x-ww_dfb54e0c\\GdiPlus.dll";
 inline constexpr char extension[] = "{41E300E0-78B6-11CE-849B-444553540000}";
 inline constexpr const char *classes[] = {
     extension,                                  // PlusPack CPL extension

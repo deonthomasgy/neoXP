@@ -4,7 +4,6 @@
 #include "x86_state.h"
 #include "api_name.h"
 #include "xp_scm.h"
-#include "xp_shortcut.h"
 #include "win98_selector_table.h"
 #include "pe32.h"
 #include "registry.h"
@@ -816,8 +815,6 @@ private:
     struct XpApartment { unsigned thread, mode, refs; };
     struct XpFactory { unsigned id[4], object, context, cookie; };
     struct XpExplorerObjects {
-        XpShortcut::IdList pins[XpShortcut::Count] = {};
-        unsigned pin_list = 0, pin_images[XpShortcut::Count] = {};
         XpApartment apartments[64] = {};
         XpFactory factories[32] = {};
         unsigned next_cookie = 1;

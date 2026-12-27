@@ -41,9 +41,21 @@ def exercise(root, host):
             with Image.open(machine / (name + '.ppm')) as shot:
                 if shot.size != expected:
                     raise AssertionError(f'Unexpected display size {shot.size}')
-                screen = shot.crop((127, 94, 273, 199))
-                if max(ImageStat.Stat(screen).stddev) < 10:
-                    raise AssertionError('The XP monitor preview was blank')
+                screen = shot.crop((125, 91, 277, 203))
+                # Both the preview and the desktop should show the actual
+                # picture, upright. Selecting a picture leaves the desktop
+                # unchanged until OK. Compare outside the applet window.
+                pictures = machine / 'C/WINDOWS/Web/Wallpaper'
+                preview_name = 'Bliss.bmp' if name in ('initial', 'cancel') else 'Autumn.jpg'
+                desktop_name = 'Autumn.jpg' if name in ('saved', 'restarted') else 'Bliss.bmp'
+                with Image.open(pictures / preview_name) as original:
+                    if delta(screen, original.convert('RGB').resize(screen.size)) > 24:
+                        raise AssertionError(f'Incorrect wallpaper preview in {name}')
+                area = (460, 90, 990, 704)
+                with Image.open(pictures / desktop_name) as original:
+                    target = original.convert('RGB').resize(shot.size).crop(area)
+                    if delta(shot.crop(area), target) > 15:
+                        raise AssertionError(f'Incorrect desktop wallpaper in {name}')
                 return screen
 
         def delta(a, b):
@@ -53,8 +65,11 @@ def exercise(root, host):
         # the pointer outside the preview image when comparing screenshots.
         desktop = f'1:click=86,45{dialog}'
         select = f'3:click=72,310{dialog}'
-        launch(desktop, f'2.5:shot={machine}/initial.ppm', select,
-               f'4:shot={machine}/changed.ppm', '5:button=Cancel')
+        log = launch(desktop, f'2.5:shot={machine}/initial.ppm', select,
+                     f'5.5:shot={machine}/changed.ppm', '6:button=Cancel')
+        if ('\\system32\\shimgvw.dll ' not in log.lower() or
+                '\\winsxs\\x86_microsoft.windows.gdiplus_' not in log.lower()):
+            raise AssertionError('XP image processing libraries did not load')
         initial = preview('initial', (1024, 768))
         changed = preview('changed', (1024, 768))
         if delta(initial, changed) < 15:
@@ -75,7 +90,7 @@ def exercise(root, host):
             raise AssertionError('Wallpaper changed across a display resize')
         if hive_digests(machine / 'C') != before:
             raise AssertionError('Display Properties changed the source NT hives')
-        print('PASS XP-only Display Properties, wallpaper, Cancel, Apply, confirmation and restart')
+        print('PASS XP-only Display Properties, JPEG preview and wallpaper, Cancel, Apply, confirmation and restart')
 
 
 if __name__ == '__main__':

@@ -9,8 +9,10 @@
 #include "win98_ne_image.h"
 #include "win98_win16_module.h"
 #include "x86_app.h"
+#include "xp_shortcut.h"
 #include "xp_runtime.h"
 #include "xp_shell_classes.h"
+#include "xp_wallpaper.h"
 #include "x86_xp_compat.h"
 #include "arm64_cpu.h"
 #include <stdio.h>
@@ -358,6 +360,9 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
         if (Same(input, "comctl32.dll")) input = "C:\\WINDOWS\\system32\\comctl32.dll";
         if (Same(input, "shlwapi.dll")) input = "C:\\WINDOWS\\system32\\shlwapi.dll";
         if (Same(input, "shell32.dll")) input = "C:\\WINDOWS\\system32\\shell32.dll";
+        // Only SHIMGVW requests GDI+ through this XP SP3 assembly.
+        if (Same(input,"gdiplus.dll") && parent < ModuleCapacity &&
+            Same(modules[parent].path,XpDisplay::viewer)) input = XpDisplay::imaging;
     }
     if (XpRuntime::standalone && xp_compatibility && input && Same(input,"msvcrt.dll") &&
         !Arm64Process() && (XpShellClient() || XpCompat::DesktopProgram(modules[0].path)))
@@ -713,6 +718,7 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
     }
     const bool xp_library = xp_shell && binding &&
         (Same(importer, XpDisplay::panel) || Same(importer, XpDisplay::theme) ||
+         Same(importer, XpDisplay::viewer) || Same(importer, XpDisplay::imaging) ||
          Same(importer, "C:\\WINDOWS\\system32\\sysdm.cpl") ||
          Same(importer, "C:\\WINDOWS\\system32\\netid.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\msvcp60.dll") ||

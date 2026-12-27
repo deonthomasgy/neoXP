@@ -113,14 +113,23 @@ void software() {
         auto open = f.key(verb,{f.key("command",{},{f.string("",command)})});
         return f.key(name,{f.key("shell",{open})});
     };
+    const char *link = "{00021401-0000-0000-C000-000000000046}";
+    auto menu = f.key("ContextMenuHandlers",{f.key(link),f.key("Unrelated")});
+    auto ext = f.key("shellex",{f.key("MayChangeDefaultMenu")});
     auto classes = f.key("Classes",{
-        f.key("CLSID",{cmd}),
+        f.key("CLSID",{cmd,f.key(link,{ext})}),
+        f.key("lnkfile",{f.key("shellex",{menu})}),
         f.key(".exe",{},{f.string("","exefile")}),
         association("exefile","open","\"%1\" %*"),
         association("cplfile","cplopen","different.exe"),
         association("Folder","open","%SystemRoot%\\Explorer.exe /idlist,%I,%L"),
     });
-    f.root(f.key("ROOT",{f.key("microsoft",{nt},{},"lh"),classes},{},"ri"));
+    const char *common = "C:\\Documents and Settings\\All Users\\Start Menu\\Programs";
+    auto folders = f.key("Shell Folders",{},{f.string("Common Programs",common),
+                                            f.string("Common Start Menu","\\\\other\\menu")});
+    auto explorer = f.key("Explorer",{folders});
+    auto windows = f.key("Windows",{f.key("CurrentVersion",{explorer})});
+    f.root(f.key("ROOT",{f.key("microsoft",{nt,windows},{},"lh"),classes},{},"ri"));
     XpNt::Profile p{};
     assert(Software(f.file,p) && p.count == 5);
     assert(p.version.major == 5 && p.version.minor == 1 && p.version.build == 2600);
@@ -138,6 +147,19 @@ void software() {
     assert(!shell("Software\\Classes\\cplfile\\shell\\cplopen\\command"));
     const char *folder = shell("Software\\Classes\\Folder\\shell\\open\\command");
     assert(folder && !strcmp(folder,"C:\\WINDOWS\\Explorer.exe /idlist,%I,%L"));
+    unsigned markers = 0, locations = 0;
+    for (unsigned i=0; i<p.shell_count; ++i) {
+        const auto &entry = p.shell[i];
+        if (!entry.name) {
+            assert(strstr(entry.path,link) && !strstr(entry.path,"Unrelated"));
+            ++markers;
+        }
+        if (strstr(entry.path,"User Shell Folders")) {
+            assert(!strcmp(entry.name,"Common Programs") && !strcmp(entry.text,common));
+            ++locations;
+        }
+    }
+    assert(markers == 2 && locations == 1);
     const unsigned data = View{f.file.data(),unsigned(f.file.size())}.dword(Fixture::body(version)+8);
     f.put(Fixture::body(data),'6',2);
     XpNt::Profile other{};

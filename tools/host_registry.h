@@ -72,17 +72,18 @@ inline bool Start(FILE *output = stdout, bool xp_profile = false, bool xp_only =
             }
             if (xp_profile) {
                 HostXpRegistry::Bytes file;
+                auto image = [&](const char *path) {
+                    return ReadGuestFile(session,path,file) && file.size() >= 64 &&
+                           file[0] == 'M' && file[1] == 'Z' &&
+                           HostXpRegistry::View{file.data(),unsigned(file.size())}.dword(
+                               Win98VersionInfo::Long(file.data(),60)) == 0x4550;
+                };
+                const bool imaging = xp_only && image(XpDisplay::viewer) && image(XpDisplay::imaging);
                 if (ReadGuestFile(session,"C:\\WINDOWS\\system32\\config\\software",file) &&
-                    HostXpRegistry::Software(file,nt)) {
+                    HostXpRegistry::Software(file,nt,imaging)) {
                     if (ReadGuestFile(session,"C:\\WINDOWS\\system32\\config\\system",file))
                         HostXpRegistry::System(file,nt);
                     if (xp_only && !XpNt::service_count) return false;
-                    auto image = [&](const char *path) {
-                        return ReadGuestFile(session,path,file) && file.size() >= 64 &&
-                               file[0] == 'M' && file[1] == 'Z' &&
-                               HostXpRegistry::View{file.data(),unsigned(file.size())}.dword(
-                                   Win98VersionInfo::Long(file.data(),60)) == 0x4550;
-                    };
                     const char *shell = xp_only ? "C:\\WINDOWS\\system32\\SHELL32.DLL" :
                                                   "C:\\WINDOWS\\SYSTEM\\SHELL32.DLL";
                     nt.display = nt.display && image(XpDisplay::panel) && image(XpDisplay::theme) && image(shell);

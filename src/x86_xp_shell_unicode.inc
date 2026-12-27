@@ -3,6 +3,7 @@
     API_CASE("GetModuleFileNameW") return textOut("GetModuleFileNameA", 1, 2);
     API_CASE("GetWindowsDirectoryW") return textOut("GetWindowsDirectoryA", 0, 1);
     API_CASE("GetSystemDirectoryW") return textOut("GetSystemDirectoryA", 0, 1);
+    API_CASE("GetTempPathW") return textOut("GetTempPathA", 1, 0);
     API_CASE("GetModuleHandleW")
         if (!narrow(a[0], false, ~0u, true)) return false;
         ansi = "GetModuleHandleA";

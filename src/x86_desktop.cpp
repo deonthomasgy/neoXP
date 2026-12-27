@@ -2,6 +2,7 @@
 #include "x86_app.h"
 #include "user_settings.h"
 #include "registry.h"
+#include "xp_runtime.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +48,12 @@ bool Application::SetDesktopWallpaper(const char *filename, unsigned sentinel)
     s.wallpaper_bitmap = 0;
     s.wallpaper_style = 0;
     User::InvalidateRect(User::GetDesktopWindow(), nullptr, true);
+    // XP Explorer covers USER's desktop with the shell view and its icon
+    // list. Invalidate their backgrounds too, including when clearing a
+    // wallpaper, so the area outside the Display dialog updates at once.
+    if (XpRuntime::standalone)
+        if (const unsigned shell = ShellWindow())
+            User::RedrawWindow(shell, nullptr, 0, 0x85); // RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN
     if (configured && !path[0]) return false; // empty profile query
     if (!path[0] || (path[0] == '(' && (path[1] | 32) == 'n' &&
         (path[2] | 32) == 'o' && (path[3] | 32) == 'n' &&

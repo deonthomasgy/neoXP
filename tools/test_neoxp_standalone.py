@@ -53,7 +53,22 @@ def exercise(root, host):
             frame = tops(log)[-1]
             if not (window(frame, klass) or {}).get('visible') or (window(frame, 'DV2ControlHost') or {}).get('visible'):
                 raise AssertionError(f'XP Start did not open {title} and dismiss the menu')
+            if 'CreateProcess application=' not in log:
+                raise AssertionError('The pin did not use the XP shell shortcut handler')
             print(f'PASS standalone Start > {title}', flush=True)
+        # The shared Games folder and the user menu merge at the same
+        # MenuSite. Follow the English SP3 menu into its real submenu.
+        log = run('2.5:click=22,752', '3:wait=DV2ControlHost|Start Menu',
+                  '3.8:click=96,678', '4.4:move=201,520', '5.5:move=369,520',
+                  '6:move=373,662', '6.5:tops=2', '6.8:click=373,662',
+                  '7.6:wait=Minesweeper|Minesweeper', '8.7:tops=1', '9.5:menu=quit')
+        menus, target = tops(log)
+        if (sum(w['class'] == 'BaseBar' and w['visible'] for w in menus['windows']) < 2 or
+                any(w['visible'] and w['class'] in ('DV2ControlHost', 'BaseBar') for w in target['windows']) or
+                not (window(target, 'Minesweeper') or {}).get('visible') or
+                log.lower().count(r'createprocess application="c:\windows\system32\winmine.exe"') != 1):
+            raise AssertionError('Shared All Programs shortcut did not launch once and close its menus')
+        print('PASS standalone All Programs > Games > Minesweeper via XP Shell Link', flush=True)
         # Explorer hosts the actual Run dialog. A rejected command returns
         # focus to its edit control, and Enter must launch exactly once.
         log = run('2.5:click=22,752', '3:wait=DV2ControlHost|Start Menu',
@@ -89,11 +104,14 @@ def exercise(root, host):
         print('PASS standalone desktop folder activation', flush=True)
         # Both context menus dispatch a fully qualified shell32 path via
         # the installed XP RunDLL32. Open each from a single shell session.
+        changed, restored = machine / 'changed.bmp', machine / 'restored.bmp'
+        autumn = drive / 'WINDOWS/Web/Wallpaper/Autumn.jpg'
         log = run('2.8:rclick=34,257', '3.6:click=78,370', '4.3:wait=#32770|System Properties',
                   '5:tops=2', '5.5:click=174,45@#32770|System Properties', '6.5:tops=2', '7:key=1b',
                   '8:rclick=420,200', '8.8:click=476,211', '9.8:wait=#32770|Display Properties',
                   '10.8:tops=2', '11:click=93,45@#32770|Display Properties', '12.4:tops=2',
-                  '13.5:key=1b', '14.5:menu=quit')
+                  '13.5:click=72,310@#32770|Display Properties', '16:button=OK',
+                  '17:move=57,14', f'19:shot={changed}', '20:menu=quit')
         for field in ('Microsoft Windows XP', 'Professional', 'Version 2002', 'Service Pack 3',
                       '&Device Manager', 'Hardware &Profiles', 'Display Properties'):
             if 'title=' + field not in log:
@@ -104,6 +122,12 @@ def exercise(root, host):
         if '0 bytes of RAM' in log or 'Unknown Intel P6 processor' in log:
             raise AssertionError('XP could not read the virtual hardware')
         print('PASS standalone System Properties and Display Properties from Explorer', flush=True)
+        # Explorer owns the icon view. The entire desktop must refresh after
+        # OK, including the part that the dialog never covered.
+        check_wallpaper(changed, autumn)
+        run(f'3:shot={restored}', '4:menu=quit')
+        check_wallpaper(restored, autumn)
+        print('PASS standalone JPEG wallpaper through Explorer, live refresh and restart', flush=True)
         if hive_digests(drive) != before or (machine / 'Runtime').exists():
             raise AssertionError('XP Explorer changed the NT hives or added a Runtime directory')
 

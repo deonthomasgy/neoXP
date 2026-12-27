@@ -234,10 +234,6 @@
                 const auto item = Call(toPidl, &text, 1);
                 Free(text);
                 if (!item) continue;
-                if (XpRuntime::standalone)
-                    xp_explorer_objects.pins[index].Read(item,[&](unsigned p, void *out, unsigned bytes) {
-                        return virtual_memory.Access(p,bytes,false) && Read(p,out,bytes);
-                    });
                 Write32(a[2] + 4 * fetched, item);
             }
             ++fetched;

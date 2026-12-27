@@ -625,7 +625,9 @@ class Import
                 if (nt_only) {
                     for (unsigned i=0; i<input.nt->shell_count; ++i) {
                         const auto &entry = input.nt->shell[i];
-                        if (entry.type == 4 || entry.type == 3)
+                        if (!entry.name)
+                            GroupOf(0,Text(entry.path),true);
+                        else if (entry.type == 4 || entry.type == 3)
                             Put(0,Text(entry.path),Text(entry.name),entry.type,{entry.text,4});
                         else
                             PutText(0,Text(entry.path),entry.name,Text(entry.text));

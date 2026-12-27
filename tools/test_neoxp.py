@@ -176,6 +176,13 @@ int main(int argc, char **argv) {
                         '-o', str(test)], check=True)
         subprocess.run([test], check=True)
 
+    def test_xp_bind_context(self):
+        test = self.work / 'test_xp_bind'
+        subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        '-I', str(TOOLS.parent / 'src'), str(TOOLS / 'test_xp_bind.cpp'),
+                        '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
     def test_native_unicode(self):
         test = self.work / 'test_xp_unicode'
         subprocess.run(['c++', '-std=c++17', '-I', str(TOOLS.parent / 'src'),

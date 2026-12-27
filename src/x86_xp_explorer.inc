@@ -106,14 +106,6 @@ unsigned Application::XpExplorerImport(const char *dll, const char *name, unsign
 
 unsigned Application::XpExplorerApi(ApiName name, const unsigned *a)
 {
-    auto startLink = [&](unsigned entry) -> const XpShortcut::Shortcut * {
-        if (!XpRuntime::standalone) return nullptr;
-        const auto *pin = XpShortcut::FromItem(entry,xp_explorer_objects.pins,
-            [&](unsigned p, void *out, unsigned size) {
-                return virtual_memory.Access(p,size,false) && Read(p,out,size);
-            });
-        return pin && XpShortcut::Resolve(files,*pin) ? pin : nullptr;
-    };
     auto startPlace = [&](unsigned entry) {
         if (!modules[0].pe) return XpStart::Place{};
         return XpStart::Resolve(entry, modules[0].handle, modules[0].pe->SizeOfImage(),

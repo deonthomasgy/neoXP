@@ -72,6 +72,7 @@ struct Application {
     }
     unsigned AnsiNarrow(unsigned c) { return c <= 255 ? c : '?'; }
     unsigned AnsiWide(unsigned c) { return c; }
+    unsigned ThreadId() { return 7; }
     static constexpr unsigned ModuleCapacity = 8;
     bool system_panel = false;
     unsigned FindModule(const char *dll) {
@@ -99,6 +100,14 @@ struct Application {
         return Store(args[0], frame, sizeof frame);
     }
     unsigned Api(const char *name, const unsigned *a) {
+        if (!strcmp(name,"CreateFileA")) {
+            assert(!strcmp(ReadString(a[0]),"program.lnk"));
+            return 0x100 + a[2];
+        }
+        if (!strcmp(name,"SetWindowsHookExA")) {
+            assert(a[0] == 3 && a[1] == 45 && a[2] == 12 && a[3] == ThreadId());
+            return 123;
+        }
         if (!strcmp(name, "GetCurrentDirectoryA")) {
             if (a[0] < 4) return 4;
             assert(Store(a[1], "C:\\", 4));
@@ -372,8 +381,24 @@ int main()
     assert(app.Store(2200,u"C:\\",8) && app.Store(2300,startup,sizeof startup));
     assert(app.Store(2700,u"Explorer",18));
     XpRuntime::standalone = false;
+    unsigned menu[16] = {3,45,12,app.ThreadId()};
+    assert(!app.XpUnicodeApi("SetWindowsHookExW",menu,result));
     assert(!app.XpUnicodeApi("CreateProcessW",create,result));
     XpRuntime::standalone = true;
+    const char16_t path[] = u"program.lnk";
+    assert(app.Store(3000,path,sizeof path));
+    unsigned fileArgs[16] = {3000,0x80000000,5,0,3};
+    for (unsigned flags : {1u,4u,5u,7u,13u}) {
+        fileArgs[2] = flags;
+        assert(app.XpUnicodeApi("CreateFileW",fileArgs,result) && !app.temporary);
+        assert(result == 0x100 + (flags < 8 ? flags & 3 : flags));
+    }
+    assert(app.XpUnicodeApi("SetWindowsHookExW",menu,result) && result == 123);
+    menu[3] = 0;
+    assert(!app.XpUnicodeApi("SetWindowsHookExW",menu,result));
+    menu[3] = app.ThreadId();
+    menu[0] = 4;
+    assert(!app.XpUnicodeApi("SetWindowsHookExW",menu,result));
     assert(app.XpUnicodeApi("CreateProcessW",create,result) && result && !app.temporary);
     create[6] = 3000;
     assert(app.XpUnicodeApi("CreateProcessW",create,result) && !result && app.last_error == 50);

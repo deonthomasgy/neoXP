@@ -47,6 +47,7 @@
         // No Internet Explorer out-of-process window broker is present.
         last_error = 120;
         return 0;
+#include "x86_xp_image.inc"
     API_CASE("CoRegisterClassObject")
     API_CASE("CoRevokeClassObject")
     API_CASE("XPCreateLocalClass") {
@@ -88,6 +89,7 @@
             const unsigned args[16] = {f.object,a[1],a[3],a[4]};
             return Call(create,args,4);
         }
+        bool thumbnail = false;
         const auto *path = (a[2] & 1) ? XpShell::Server(id) : nullptr;
         if (!path && (a[2] & 1) && XpDisplay::available && FindModule(XpDisplay::panel) != Missing) {
             char16_t cls[39] = {};
@@ -100,6 +102,19 @@
             for (auto &key : servers) if (!memcmp(cls,key,sizeof cls)) path = XpShell::Shell;
             constexpr char16_t preview[] = u"{B7BBD408-F09C-4AA8-B65E-A00B8FE0F0B9}";
             if (!memcmp(cls,preview,sizeof cls)) path = XpDisplay::theme;
+            constexpr char16_t image[] = u"{66E4E4FB-F385-4DD0-8D74-A2EFD1BC6178}";
+            if (!memcmp(cls,image,sizeof cls)) path = XpDisplay::viewer;
+            // The XP Desktop preview asks for an IPersistFile thumbnail
+            // extractor. Use XP's own GDI+ extractor for static pictures.
+            constexpr char16_t html[] = u"{EAB841A0-9550-11CF-8C16-00805F1408F3}";
+            constexpr unsigned persist[] = {0x10b,0,0xc0,0x46000000};
+            unsigned iid[4] = {};
+            if (!memcmp(cls,html,sizeof cls) && Read(a[3],iid,sizeof iid) &&
+                !memcmp(iid,persist,sizeof iid) &&
+                XpShell::Parse(u"{3F30C968-480A-4C6C-862D-EFC0897BB84B}",id)) {
+                path = XpDisplay::viewer;
+                thumbnail = true;
+            }
             for (auto key : XpDisplay::classes) {
                 unsigned i=0;
                 while (i<38 && cls[i] == key[i]) ++i;
@@ -118,7 +133,8 @@
             const unsigned factoryID[] = {1,0,0xc0,0x46000000};
             Store(mem,factoryID,16);
             Write32(mem+16,0);
-            const unsigned getArgs[] = {a[0],mem,mem+16};
+            Store(mem+20,id,sizeof id);
+            const unsigned getArgs[] = {mem+20,mem,mem+16};
             unsigned status = Call(get,getArgs,3);
             const unsigned factory = Read32(mem+16);
             Free(mem);
@@ -127,7 +143,26 @@
             const unsigned makeArgs[] = {factory,a[1],a[3],a[4]};
             status = create ? Call(create,makeArgs,4) : 0x80004002;
             if (release) Call(release,&factory,1);
+            if (thumbnail && !status) {
+                unsigned args[16] = {Read32(a[4]),a[4]};
+                return XpExplorerApi("XpPreviewWrap",args);
+            }
             return status;
+        }
+        // Without the image list cache, thumbnail views repeatedly ask
+        // for images that never arrive. Let the owning XP cabinet select
+        // its built-in Icons view once the current shell callback unwinds.
+        constexpr XpShell::Class cache(u"{3f4eef80-bfe8-11d0-a3a5-00c04fd706ec}",XpShell::Browser);
+        if (!memcmp(id,cache.id,sizeof id)) {
+            unsigned frame = 0;
+            while ((frame = User::FindWindowEx(0,frame,"CabinetWClass",nullptr))) {
+                if (User::WindowThread(frame) != ThreadId() || User::WindowProcess(frame) != process_id) continue;
+                const unsigned view = User::FindWindowEx(frame,0,"SHELLDLL_DefView",nullptr);
+                if (view && User::FindWindowEx(view,0,"SysListView32",nullptr)) {
+                    User::PostMessage(frame,0x111,0x7029,0); // FCIDM_SHVIEW_BIGICON
+                    break;
+                }
+            }
         }
         return 0x80040154;
     }
@@ -174,74 +209,7 @@
         if (realloc) op[2] = a[1];
         return Api("HeapAlloc",op);
     }
-    API_CASE("CreateBindCtx") {
-        if (a[0] || !a[1] || !virtual_memory.Access(a[1],4,true)) return 0x80070057;
-        Write32(a[1],0);
-        struct Slot { const char *name; unsigned count; };
-        constexpr Slot slots[] = {
-            {"BindQueryInterface",3}, {"BindAddRef",1}, {"BindRelease",1},
-            {"BindRegisterBound",2}, {"BindRevokeBound",2}, {"BindReleaseBound",1},
-            {"BindSetOptions",2}, {"BindGetOptions",2}, {"BindGetROT",2},
-            {"BindRegisterParam",3}, {"BindGetParam",3}, {"BindEnumParams",2}, {"BindRevokeParam",2}
-        };
-        unsigned init[26] = {};
-        const unsigned p = Allocate(sizeof init);
-        if (!p) return 0x8007000e;
-        init[0] = p+8; init[1] = 1;
-        for (unsigned i=0; i<13; ++i) {
-            const unsigned prev=FindImport("NEOXP.EXPLORER",slots[i].name);
-            init[2+i] = prev ? GateBase+16*(prev-1) : NewImport("NEOXP.EXPLORER",slots[i].name,slots[i].count);
-            if (!init[2+i]) { Free(p); return 0x8007000e; }
-        }
-        init[15]=32; init[17]=2; init[20]=0x15; init[21]=0x409;
-        Store(p,init,sizeof init);
-        Write32(a[1],p);
-        return 0;
-    }
-    API_CASE("BindQueryInterface")
-    API_CASE("BindAddRef")
-    API_CASE("BindRelease")
-    API_CASE("BindRegisterBound")
-    API_CASE("BindRevokeBound")
-    API_CASE("BindReleaseBound")
-    API_CASE("BindSetOptions")
-    API_CASE("BindGetOptions")
-    API_CASE("BindGetROT")
-    API_CASE("BindRegisterParam")
-    API_CASE("BindGetParam")
-    API_CASE("BindEnumParams")
-    API_CASE("BindRevokeParam") {
-        const unsigned p=a[0];
-        if(!p||!virtual_memory.Access(p,104,true)||Read32(p)!=p+8)return 0x80070057;
-        unsigned refs=Read32(p+4);
-        if(API_IS(name,"BindQueryInterface")) {
-            unsigned id[4]={};
-            if(!a[2]||!virtual_memory.Access(a[2],4,true)||!Read(a[1],id,sizeof id)) return 0x80070057;
-            Write32(a[2],0);
-            if((id[0] && id[0]!=0xe)||id[1]||id[2]!=0xc0||id[3]!=0x46000000) return 0x80004002;
-            Write32(p+4,refs+1); Write32(a[2],p);
-            return 0;
-        }
-        if(API_IS(name,"BindAddRef")) { Write32(p+4,++refs); return refs; }
-        if(API_IS(name,"BindRelease")) {
-            if(refs && !--refs) { Free(p); return 0; }
-            Write32(p+4,refs);
-            return refs;
-        }
-        if(API_IS(name,"BindSetOptions") || API_IS(name,"BindGetOptions")) {
-            const unsigned size=a[1]? Read32(a[1]):0;
-            if(size<16 || size>32) return 0x80070057;
-            const bool set=API_IS(name,"BindSetOptions");
-            unsigned temp[8]={};
-            if(!Read(set?a[1]:p+60,temp,size))return 0x80070057;
-            temp[0]=set?32:size;
-            return Store(set?p+60:a[1],temp,size)?0:0x80070057;
-        }
-        if(API_IS(name,"BindGetParam")) { if(a[2])Write32(a[2],0); return 0x80004005; }
-        if(API_IS(name,"BindRevokeParam")||API_IS(name,"BindRevokeBound")) return 0x800401e5;
-        if(API_IS(name,"BindReleaseBound")) return 0;
-        return 0x80004001;
-    }
+#include "x86_xp_bind.inc"
     API_CASE("OleGetClipboard")
         if (!a[0] || !virtual_memory.Access(a[0],4,true)) return 0x80070057;
         Write32(a[0],0);
@@ -646,21 +614,29 @@
             if (XpLuna::Class(bar,"ReBarWindow32") && XpLuna::Class(worker,"WorkerW") &&
                 XpLuna::Class(User::Parent(worker),"CabinetWClass")) return 0;
         }
-        // System32's common controls predate LV_VIEW_TILE. Use their
-        // large-icon view and the installed shell's shared image lists.
-        if (a[1] == 0x108e && a[2] == 4 && XpLuna::Class(a[0],"SysListView32") &&
-            XpLuna::Class(User::Parent(a[0]),"SHELLDLL_DefView")) {
+        // XP's System32 controls predate LV_VIEW_TILE and the COM image
+        // list API. For the initial TB_SETIMAGELIST of each Programs menu
+        // use the shell's small icons. Leave later changes to the toolbar.
+        const bool menu = a[1] == 0x430 && !a[2] && !a[3] &&
+            XpLuna::Class(a[0],"ToolbarWindow32") && XpLuna::Class(User::Parent(a[0]),"MenuSite") &&
+            !Send(a[0],0x418,0,0); // TB_BUTTONCOUNT
+        const bool tiles = a[1] == 0x108e && a[2] == 4 && XpLuna::Class(a[0],"SysListView32") &&
+            XpLuna::Class(User::Parent(a[0]),"SHELLDLL_DefView");
+        if (menu || tiles) {
             const unsigned get = ModuleProcedure(FindModule("SHELL32.DLL"),"Shell_GetImageLists",0);
             const unsigned out = get ? Allocate(8) : 0;
-            if (!out) return ~0u;
+            if (!out) return menu ? 0 : ~0u;
             const unsigned lists[] = {out, out+4};
             const bool ok = Call(get,lists,2) && Read32(out) && Read32(out+4);
-            if (ok) {
+            unsigned result = 0;
+            if (menu) {
+                result = Send(a[0],a[1],0,ok ? Read32(out+4) : 0);
+            } else if (ok) {
                 Send(a[0],0x1003,0,Read32(out));
                 Send(a[0],0x1003,1,Read32(out+4));
             }
             Free(out);
-            return ok ? 1 : ~0u;
+            return menu ? result : ok ? 1 : ~0u;
         }
         unsigned result = 0;
         return XpUnicodeApi("SendMessageW",a,result) ? result : 0;

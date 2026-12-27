@@ -31,7 +31,7 @@ struct Profile {
     // standalone drive. Keep the compatibility shell's own registrations.
     struct ShellEntry {
         char path[160];
-        const char *name;
+        const char *name; // null for an empty key, "" for a default value
         char text[260];
         unsigned type;
     };

@@ -92,13 +92,8 @@
         const bool ok = Store(mem, item, sizeof item) && Api("SendMessageA", get) && Read(mem, item, sizeof item);
         Free(mem);
         if (!ok) return 0;
-        // XP-only Explorer has no in-process shell-extension broker. Match
-        // its list entry to the PIDL issued by IPinnedList, then launch
-        // the local XP program once this notification has unwound.
-        if (const auto *pin = startLink(item[8])) {
-            RequestOpen(pin->program);
-            return 1;
-        }
+        // Pinned programs use the shell's own .lnk context-menu handler.
+        // Only the special places below need help with activation.
         const auto place = startPlace(item[8]);
         const auto command = place.command;
         if (command == XpStart::Action::Folder) return 0; // Explorer's own namespace handler
@@ -165,50 +160,14 @@
             }
         }
         if (XpLuna::start_panel && a[1] == 0x104d && a[3]) { // LVM_INSERTITEMW
-            // The XP places list asks for IExtractIconW. A 9x shell folder
-            // supplies only the ANSI interface, so every entry would use a
-            // generic folder. Restore the icon on this private list only.
+            // The guest can return the same folder icon for Recent,
+            // Pictures and Music. Restore the XP namespace resources in
+            // this private list only. Pinned programs use Shell Link.
             char host[64] = {};
             User::GetClassName(User::Parent(a[0]), host, sizeof host);
             unsigned item[9] = {};
             if (!strcmp(host, "DesktopSFTBarHost") && Read(a[3], item, sizeof item) &&
                 (item[0] & 6) == 6 && item[7] < 256) {
-                // All the pinned .lnk files initially share the generic
-                // document slot. Append the verified program's icon once
-                // per image list, leaving that shared slot untouched.
-                if (!item[7] && !(item[0] & ~7u)) {
-                    if (const auto *pin = startLink(item[8])) {
-                        const unsigned get[] = {a[0], 0x1002, 0, 0};
-                        const unsigned list = Api("SendMessageA", get);
-                        auto &state = xp_explorer_objects;
-                        if (list != state.pin_list) {
-                            state.pin_list = list;
-                            memset(state.pin_images, 0, sizeof state.pin_images);
-                        }
-                        unsigned &index = state.pin_images[pin - XpShortcut::Installed];
-                        if (!index && list) {
-                            const unsigned replace = ModuleProcedure(FindModule("COMCTL32.DLL"), "ImageList_ReplaceIcon", 0);
-                            unsigned icon = 0, small = 0;
-                            if (replace) ShellExtractIconPair(pin->program, 0, 24, 24, 0, icon, small);
-                            if (icon) {
-                                const unsigned add[] = {list, ~0u, icon};
-                                const unsigned image = Call(replace, add, 3);
-                                if (image != ~0u) index = image;
-                                ImageApi("DestroyIcon", &icon);
-                            }
-                            if (small) ImageApi("DestroyIcon", &small);
-                        }
-                        if (index) {
-                            item[7] = index;
-                            const unsigned copy = Allocate(64);
-                            unsigned value = 0, args[16] = {a[0], a[1], a[2], copy};
-                            const bool inserted = copy && Store(copy, item, sizeof item) &&
-                                XpUnicodeApi(name, args, value);
-                            if (copy) Free(copy);
-                            if (inserted) return value;
-                        }
-                    }
-                }
                 const auto place = startPlace(item[8]);
                 const char *file = place.module;
                 const unsigned id = place.icon;

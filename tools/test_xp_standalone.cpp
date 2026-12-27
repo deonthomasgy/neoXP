@@ -2,12 +2,21 @@
 // Exercise XP-only data validation with synthetic inputs, no guest files.
 #include "host_windows_data.h"
 #include "xp_shared_data.h"
+#include "xp_wallpaper.h"
 #include <cassert>
 #include <cstdio>
 
 int main()
 {
     using namespace HostWindowsData;
+    char16_t picture[260]{};
+    using XpDisplay::PreviewPicture;
+    assert(PreviewPicture(u"\ufeff\"file:///C:/WINDOWS/Web/Wallpaper/Moon%20flower.jpg\"",picture));
+    assert(std::u16string_view(picture) == u"C:\\WINDOWS\\Web\\Wallpaper\\Moon flower.jpg");
+    assert(!PreviewPicture(u"\ufeff\"https://example.org/picture.jpg\"",picture));
+    assert(!PreviewPicture(u"\ufeff\"file:///C:/WINDOWS/Web/Wallpaper/../other.jpg\"",picture));
+    assert(!PreviewPicture(u"\ufeff\"file:///C:/WINDOWS/Web/Wallpaper/other.jpg.exe\"",picture));
+    assert(!PreviewPicture(u"\ufeff\"file:///C:/WINDOWS/Web/Wallpaper/Autumn.jpg",picture));
     const XpNt::SharedClock clock(71, 429496730ull, 0x1122334455667788ull, -240);
     assert(clock.tick == 71 && clock.multiplier == (1u << 24));
     assert(clock.interrupts.low == 4 && clock.interrupts.high1 == 1 && clock.interrupts.high2 == 1);

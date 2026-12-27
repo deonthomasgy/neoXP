@@ -67,12 +67,12 @@ open -n /Applications/neoXP.app --args --machine "$HOME/neoXP-standalone" --exe 
 Explorer loads XP's own `shell32.dll`, `shlwapi.dll`, `comctl32.dll`, `browseui.dll`, `shdocvw.dll` and `msvcrt.dll` from System32. The XP-only profile needs no Windows Me installation.
 
 - Open **My Computer → Local Disk (C:)** to browse the extracted installation.
-- Try the Calculator, Minesweeper and Notepad pins. The installed Pinball executable opens and closes, though full gameplay and audio are untested.
+- Open **Start → All Programs → Games → Minesweeper** or use the Calculator, Minesweeper and Notepad pins. XP's own shell merges shared and personal shortcuts and opens the installed links. The Pinball executable opens and closes, though full gameplay and audio are untested.
 - Choose **Start → Run** and enter `calc`, `winmine`, `notepad`, `pinball`, `sysdm.cpl` or `desk.cpl`. XP handles command lookup and error messages. The host currently accepts a limited set of guest programs.
 - Right-click **My Computer → Properties** to check the XP edition, service pack and virtual hardware.
-- Right-click the desktop and select **Properties**. Choose **Desktop** to change the wallpaper or **Settings** to change the resolution. The XP-only profile uses XP's own Desktop tab. Confirm a resolution change to keep it.
+- Right-click the desktop and select **Properties**. Choose **Desktop** to preview a wallpaper such as **Autumn** and click **OK**. XP's installed image libraries handle JPEG wallpapers. Choose **Settings** to change the resolution and confirm the change to keep it.
 
-Folder navigation, All Programs, Control Panel, networking and some desktop commands remain incomplete. Save your work and quit neoXP with **Command–Q**. Opening the regular app directly starts the separate compatibility desktop.
+All Programs lists the installed shortcuts, including programs that cannot run yet. My Pictures and My Music use icons when thumbnails are unavailable. Folder navigation, Control Panel, networking and some desktop commands remain incomplete. Save your work and quit neoXP with **Command–Q**. Opening the regular app directly starts the separate compatibility desktop.
 
 ## Compatibility desktop
 
