@@ -59,6 +59,8 @@
 #include "user.h"
 #include "win98_mixer.h"
 #include "x86_app.h"
+#include "xp_runtime.h"
+#include <strings.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -853,9 +855,23 @@ bool Application::SoundOfAlias(const char *alias, char *path, unsigned capacity,
         if (written >= sizeof key) return false;
         unsigned node = 0;
         bool created = false;
-        if (registry.store.Open(registry.store.roots[1], key, false, node, created)) continue;
         const Registry::Value *value = nullptr;
-        if (registry.store.Query(node, "", value) || !value || !value->data || !value->size) continue;
+        auto lookup = [&](const char *name) {
+            return !registry.store.Open(registry.store.roots[1],name,false,node,created) &&
+                   !registry.store.Query(node,"",value) && value && value->data && value->size;
+        };
+        if (!lookup(key)) {
+            // ThemeUI resets these two values when applying a modified XP
+            // theme. A missing value can inherit the installed sound. An
+            // explicit empty value, another scheme or No Sounds stays silent.
+            if (!XpRuntime::standalone || !round ||
+                (strcmp(alias,"SystemStart") && strcmp(alias,"SystemExit")) ||
+                !lookup("AppEvents\\Schemes") || value->type != 1 || value->size != 9 ||
+                (strncasecmp(reinterpret_cast<const char *>(value->data),".current",9) &&
+                 strncasecmp(reinterpret_cast<const char *>(value->data),".default",9))) continue;
+            memcpy(key+written-8,".Default",9);
+            if (!lookup(key)) continue;
+        }
         unsigned length = value->size;
         if (length >= capacity) length = capacity - 1;
         memcpy(path, value->data, length);

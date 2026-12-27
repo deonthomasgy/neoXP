@@ -223,6 +223,13 @@ int main(int argc, char **argv) {
                         '-o', str(test)], check=True)
         subprocess.run([test], check=True)
 
+    def test_xp_stream(self):
+        test = self.work / 'test_xp_stream'
+        subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        '-I', str(TOOLS.parent / 'src'), str(TOOLS / 'test_xp_stream.cpp'),
+                        '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
     def test_xp_file_transfer(self):
         test = self.work / 'test_xp_file_transfer'
         src = TOOLS.parent / 'src'

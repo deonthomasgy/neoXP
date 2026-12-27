@@ -132,8 +132,8 @@ inline void SessionSounds(const Hive &hive, XpNt::Profile &profile)
     auto apps = hive.root;
     for (const char *key : {"AppEvents", "Schemes", "Apps", ".Default"})
         apps = hive.child(apps, key);
-    auto sound = [&](const char *event, char (&dest)[260]) {
-        const auto key = hive.child(hive.child(apps, event), ".Current");
+    auto sound = [&](const char *event, const char *scheme, char (&dest)[260]) {
+        const auto key = hive.child(hive.child(apps, event), scheme);
         if (!key.n) return;
         dest[0] = 0;
         auto value = hive.value(key, "", 2);
@@ -156,8 +156,10 @@ inline void SessionSounds(const Hive &hive, XpNt::Profile &profile)
             return;
         }
     };
-    sound("SystemStart", profile.startup);
-    sound("SystemExit", profile.shutdown);
+    sound("SystemStart", ".Current", profile.startup);
+    sound("SystemExit", ".Current", profile.shutdown);
+    sound("SystemStart", ".Default", profile.default_startup);
+    sound("SystemExit", ".Default", profile.default_shutdown);
 }
 
 // Supply the active XP profile to SYSDM's Hardware Profiles dialog. The
@@ -342,6 +344,20 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging
             entry.type = 4;
             std::memcpy(entry.text,value.p,4);
         }
+    }
+    // Keep the XP image handler binding limited to installed still-image
+    // types. The COM dispatcher loads only the known System32 provider.
+    if (imaging) {
+        for (const char *ext : {".bmp",".gif",".jpg",".jpeg",".jpe",".jfif",".png",".tif",".tiff",".ico"}) {
+            char path[160];
+            std::snprintf(path,sizeof path,"Software\\Classes\\%s",ext);
+            field(hive.child(classes,ext),path,"PerceivedType","image");
+        }
+        const auto image = hive.child(hive.child(classes,"SystemFileAssociations"),"image");
+        constexpr char iid[] = "{BB2E617C-0920-11D1-9A0B-00C04FC2D6C1}";
+        field(hive.child(hive.child(image,"shellex"),iid),
+              "Software\\Classes\\SystemFileAssociations\\image\\shellex\\{BB2E617C-0920-11D1-9A0B-00C04FC2D6C1}",
+              "","{3F30C968-480A-4C6C-862D-EFC0897BB84B}");
     }
     const auto links = hive.child(classes,"lnkfile");
     field(hive.child(classes,".lnk"),"Software\\Classes\\.lnk","");

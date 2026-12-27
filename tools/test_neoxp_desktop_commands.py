@@ -14,9 +14,9 @@ from test_neoxp_desktop import run_desktop
 from test_neoxp_launch import EXPLORER
 
 
-def desktop(host, machine, *steps):
+def desktop(host, machine, *steps, resolution='1024x768'):
     log = run_desktop(host, machine, ('0:wait=Shell_TrayWnd', *steps),
-                      ('--desktop', '1024x768', '--exe', EXPLORER))
+                      ('--desktop', resolution, '--exe', EXPLORER))
     if ('registry starts from XP SYSTEM and SOFTWARE' not in log or
             r'dll mapped c:\windows\system32\shell32.dll ' not in log.lower() or
             'dll mapped c:\\windows\\system\\' in log.lower() or
@@ -82,6 +82,22 @@ def after_about(host, machine):
     print('PASS My Computer > Help > About, close, clipboard, Escape, Display Properties', flush=True)
 
 
+def move_icon(host, machine, resolution):
+    # Separate move packets put COMCTL32 in its normal LVN_BEGINDRAG path.
+    # A subsequent Escape has to release capture without moving the icon.
+    _, frames = desktop(host, machine,
+        '2.4:down=34,257', '2.7:move=58,268', '3:move=177,310', '3.3:move=268,338',
+        '3.7:up=268,338', '4.4:tops=1', '4.7:down=268,338', '5:move=294,355',
+        '5.3:move=520,428', '5.6:key=1b', '5.9:up=520,428', '6.4:tops=1',
+        '7:dblclick=268,338', '7.5:wait=CabinetWClass|My Computer', '8.3:tops=1',
+        '8.8:close=My Computer', '9.7:tops=1', '10:menu=quit', resolution=resolution)
+    moved, cancelled, opened, done = frames
+    for frame in (moved, cancelled, done):
+        foreground(frame)
+    foreground(opened, 'CabinetWClass', 'My Computer')
+    print('PASS XP desktop drag, cancel, activation, close at ' + resolution, flush=True)
+
+
 def exercise(root, host):
     source = root / 'C'
     if host.name != 'neoXP' or source.is_symlink() or not (source / '.neoxp-standalone').is_file():
@@ -91,6 +107,8 @@ def exercise(root, host):
         subprocess.run(['cp', '-cR', source, machine], check=True)
         before = hive_digests(machine / 'C')
         after_about(host, machine)
+        for resolution in ('1024x768', '1152x864'):
+            move_icon(host, machine, resolution)
         if (machine / 'Runtime').exists() or before != hive_digests(machine / 'C'):
             raise AssertionError('Desktop created a legacy runtime or changed an NT hive')
 

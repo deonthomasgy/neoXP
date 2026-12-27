@@ -2,9 +2,12 @@
 // Only the XP Explorer image reaches this switch. Its task band owns
 // one v6 toolbar in an MSTaskSwWClass. Other toolbars, including those
 // in folder windows, keep their normal comctl32 message handling.
+#include "x86_xp_desktop.inc"
     API_CASE("XPStartNotify") {
         char host[64] = {};
         User::GetClassName(a[0], host, sizeof host);
+        if (XpRuntime::standalone && !strcmp(host,"SHELLDLL_DefView") &&
+            XpLuna::Class(User::Parent(a[0]),"CabinetWClass")) return XpExplorerApi("XpFolderNotify",a);
         auto unsupported = [&]() {
             // Keep an unavailable namespace command out of the partial XP
             // shell-extension path. Other desktop operations stay live.
@@ -27,6 +30,8 @@
             // Both NM_DBLCLK and NM_RETURN precede LVN_ITEMACTIVATE.
             // Resolve its actual item once, regardless of the input method.
             const int code = int(notify[2]);
+            if (code == -109 || code == -111) // LVN_BEGINDRAG or LVN_BEGINRDRAG
+                return XpExplorerApi("XPDesktopDrag",a);
             if (code == -3 || code == -4) return 1;
             if (code != -114 || !read(a[3]+12,notify+3,4) || notify[3] == ~0u) return 0;
             unsigned item[16] = {4,notify[3]}; // LVIF_PARAM

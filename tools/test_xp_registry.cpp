@@ -229,8 +229,10 @@ void sessionSounds() {
     XpNt::Profile profile{};
     auto load = [&](const std::string &start, const std::string &stop) {
         Fixture f;
-        auto opening = f.key("SystemStart",{f.key(".Current",{}, {f.string("",start,2)})});
-        auto closing = f.key("SystemExit",{f.key(".Current",{}, {f.string("",stop)})});
+        auto opening = f.key("SystemStart",{f.key(".Current",{}, {f.string("",start,2)}),
+            f.key(".Default",{}, {f.string("","%SystemRoot%\\Media\\XP Start.wav",2)})});
+        auto closing = f.key("SystemExit",{f.key(".Current",{}, {f.string("",stop)}),
+            f.key(".Default",{}, {f.string("","C:\\Windows\\Media\\XP Exit.wav")})});
         auto apps = f.key("Apps",{f.key(".Default",{opening,closing})});
         f.root(f.key("NTUSER",{f.key("AppEvents",{f.key("Schemes",{apps})})}));
         SessionSounds(Hive(f.file),profile);
@@ -238,6 +240,8 @@ void sessionSounds() {
     load("%SystemRoot%\\media\\Windows XP Startup.wav", "c:\\windows\\Media\\Closing.WAV");
     assert(!strcmp(profile.startup,"C:\\WINDOWS\\Media\\Windows XP Startup.wav"));
     assert(!strcmp(profile.shutdown,"C:\\WINDOWS\\Media\\Closing.WAV"));
+    assert(!strcmp(profile.default_startup,"C:\\WINDOWS\\Media\\XP Start.wav"));
+    assert(!strcmp(profile.default_shutdown,"C:\\WINDOWS\\Media\\XP Exit.wav"));
     Fixture missing;
     SessionSounds(Hive(missing.file),profile);
     assert(profile.startup[0] && profile.shutdown[0]);

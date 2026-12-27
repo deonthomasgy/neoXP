@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "xp_display.h"
 
 namespace XpShell {
 // GUIDs have three little-endian numeric fields, then eight bytes in
@@ -54,6 +55,8 @@ inline constexpr char Shell[] = "C:\\WINDOWS\\system32\\shell32.dll";
 inline constexpr char Browser[] = "C:\\WINDOWS\\system32\\browseui.dll";
 inline constexpr char Web[] = "C:\\WINDOWS\\system32\\shdocvw.dll";
 
+inline constexpr Class Link(u"{00021401-0000-0000-c000-000000000046}", Shell);
+inline constexpr Class ImageExtractor(u"{3f30c968-480a-4c6c-862d-efc0897bb84b}", XpDisplay::viewer);
 inline constexpr Class Computer(u"{20d04fe0-3aea-1069-a2d8-08002b30309d}", Shell);
 inline constexpr Class Documents(u"{450d8fba-ad25-11d0-98a8-0800361b1103}", Shell);
 inline constexpr Class Network(u"{208d2c60-3aea-1069-a2d7-08002b30309d}", Shell);
@@ -62,6 +65,9 @@ inline constexpr Class RecycleBin(u"{645ff040-5081-101b-9f08-00aa002f954e}", She
 // Address only the local, in-process providers needed by XP Explorer.
 // Unsupported classes remain unregistered on the standalone desktop.
 inline constexpr Class Installed[] = {
+    {u"{3f4eef80-bfe8-11d0-a3a5-00c04fd706ec}", Browser}, // Image List Cache
+    ImageExtractor,
+    {u"{66e4e4fb-f385-4dd0-8d74-a2efd1bc6178}", XpDisplay::viewer}, // Image data factory
     {u"{ecd4fc4d-521c-11d0-b792-00a0c90312e1}", Browser}, // Shell Rebar BandSite
     {u"{af604efe-8897-11d1-b944-00a0c90312e1}", Browser}, // Microsoft Common Browser Architecture
     {u"{603d3801-bd81-11d0-a3a5-00c04fd706ec}", Browser}, // Shared Task Scheduler
@@ -71,7 +77,7 @@ inline constexpr Class Installed[] = {
     {u"{603d3800-bd81-11d0-a3a5-00c04fd706ec}", Browser}, // Background Task Scheduler
     {u"{3f6953f0-5359-47fc-bd99-9f2cb95a62fd}", Shell}, // Personal Start Menu
     {u"{5b4dae26-b807-11d0-9815-00c04fd91972}", Shell}, // Menu Band
-    {u"{00021401-0000-0000-c000-000000000046}", Shell}, // Shell Link
+    Link,
     {u"{26fdc864-be88-46e7-9235-032d8ea5162e}", Shell}, // Merged Folder
     {u"{4657278a-411b-11d2-839a-00c04fd918d0}", Shell}, // Shell Drag and Drop helper
     {u"{ecd4fc4f-521c-11d0-b792-00a0c90312e1}", Shell}, // Menu Desk Bar

@@ -5,6 +5,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
 import time
@@ -23,6 +24,7 @@ def finder(host, machine, *, missing=False):
     legacy = home / 'neoXP'
     env = {k: v for k, v in os.environ.items() if not k.startswith(('NEO98_', 'NEOXP_'))}
     env.update(HOME=str(home), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
+               NEO98_HOST_PASTEBOARD='unique',
                NEO98_HOST_DEADLINE='24')
     if missing:
         for name in ('C/.neo98-setup.json', 'C/WINDOWS/explorer.exe', 'C/WINDOWS/system32/ntdll.dll',
@@ -91,6 +93,7 @@ def pair(host, machine, first, second, *, regular_app=False):
     steps.append('5:menu=quit')
     env = {k: v for k, v in os.environ.items() if not k.startswith(('NEO98_', 'NEOXP_'))}
     env.update(HOME=str(machine.parent), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
+               NEO98_HOST_PASTEBOARD='unique',
                NEO98_SETTINGS_DIR=str(machine / 'settings'), NEO98_LOG_DIR=str(machine / 'logs'),
                NEO98_HOST_DEADLINE='24')
     base = [host, '--machine', machine]
@@ -132,6 +135,36 @@ def pair(host, machine, first, second, *, regular_app=False):
     print(f'PASS {first} then {source} in one XP-only profile', flush=True)
 
 
+def theme_sounds(host, machine):
+    # Replay the two records ThemeUI writes when changing a theme, then
+    # distinguish that reset from an explicitly silent sound or scheme.
+    journal = machine / 'C.registry'
+    initial = journal.read_bytes()
+    base = rb'HKEY_USERS\.Default\AppEvents\Schemes'
+    event = base + rb'\Apps\.Default\SystemStart\.Current'
+
+    def entry(key, value):
+        header = struct.pack('<BH', 4 if value is None else 3, len(key)) + key + b'\0\0'
+        if value is None:
+            return header
+        return header + struct.pack('<II', 1, len(value) + 1) + value + b'\0'
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('NEO98_', 'NEOXP_'))}
+    env.update(HOME=str(machine.parent), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
+               NEO98_HOST_PASTEBOARD='unique', NEO98_HOST_DEADLINE='10',
+               NEO98_HOST_INPUT='0:wait=Shell_TrayWnd;1.8:menu=quit')
+    for scheme, value, audible in ((b'.current', None, True), (b'.Current', b'', False),
+                                   (b'.None', None, False)):
+        journal.write_bytes(initial + entry(event, value) + entry(base, scheme))
+        result = subprocess.run([host], env=env, cwd=machine.parent, capture_output=True, timeout=17)
+        log = result.stdout
+        sound = (rb'file=C:\WINDOWS\Media\Windows XP Startup.wav' if audible else b'file=<none>')
+        if (result.returncode or b'menu-script quit ok' not in log or b'CRASHREPORT' in log or
+                b'SOUND session name=SystemStart ' + sound not in log):
+            raise AssertionError('Unexpected XP startup sound after changing themes')
+    print('PASS XP theme sound inheritance, explicit silence and No Sounds', flush=True)
+
+
 def exercise(root, host):
     if host.name != 'neoXP' or (host.parent / 'qemu-system-i386').exists():
         raise ValueError('Specify the native neoXP executable')
@@ -152,6 +185,7 @@ def exercise(root, host):
         pair(host, machine, 'Shell_TrayWnd', 'Notepad')
         pair(host, machine, 'Notepad', 'Shell_TrayWnd')
         pair(host, machine, 'Notepad', 'Shell_TrayWnd', regular_app=True)
+        theme_sounds(host, machine)
         if before != hive_digests(machine / 'C') or (machine / 'Runtime').exists():
             raise AssertionError('Standalone profile changed its NT hives or added a runtime layer')
 

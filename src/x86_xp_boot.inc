@@ -4,6 +4,7 @@
 // This file is included in XpExplorerApi and entered only through the
 // XP-only import table in x86_xp_boot_imports.inc.
 #include "x86_xp_stream.inc"
+#include "x86_xp_folder.inc"
     API_CASE("SaferGetPolicyInformation") {
         // No NT software restriction policy service is mounted. Report
         // an unsupported query without supplying a guest policy value.
@@ -138,8 +139,6 @@
             for (auto &key : servers) if (!memcmp(cls,key,sizeof cls)) path = XpShell::Shell;
             constexpr char16_t preview[] = u"{B7BBD408-F09C-4AA8-B65E-A00B8FE0F0B9}";
             if (!memcmp(cls,preview,sizeof cls)) path = XpDisplay::theme;
-            constexpr char16_t image[] = u"{66E4E4FB-F385-4DD0-8D74-A2EFD1BC6178}";
-            if (!memcmp(cls,image,sizeof cls)) path = XpDisplay::viewer;
             // The XP Desktop preview asks for an IPersistFile thumbnail
             // extractor. Use XP's own GDI+ extractor for static pictures.
             constexpr char16_t html[] = u"{EAB841A0-9550-11CF-8C16-00805F1408F3}";
@@ -191,21 +190,6 @@
                 return XpExplorerApi("XpPreviewWrap",args);
             }
             return status;
-        }
-        // Without the image list cache, thumbnail views repeatedly ask
-        // for images that never arrive. Let the owning XP cabinet select
-        // its built-in Icons view once the current shell callback unwinds.
-        constexpr XpShell::Class cache(u"{3f4eef80-bfe8-11d0-a3a5-00c04fd706ec}",XpShell::Browser);
-        if (!getClass && !memcmp(id,cache.id,sizeof id)) {
-            unsigned frame = 0;
-            while ((frame = User::FindWindowEx(0,frame,"CabinetWClass",nullptr))) {
-                if (User::WindowThread(frame) != ThreadId() || User::WindowProcess(frame) != process_id) continue;
-                const unsigned view = User::FindWindowEx(frame,0,"SHELLDLL_DefView",nullptr);
-                if (view && User::FindWindowEx(view,0,"SysListView32",nullptr)) {
-                    User::PostMessage(frame,0x111,0x7029,0); // FCIDM_SHVIEW_BIGICON
-                    break;
-                }
-            }
         }
         return 0x80040154;
     }
@@ -647,14 +631,27 @@
             if (XpLuna::Class(bar,"ReBarWindow32") && XpLuna::Class(worker,"WorkerW") &&
                 XpLuna::Class(User::Parent(worker),"CabinetWClass")) return 0;
         }
-        // XP's System32 controls predate LV_VIEW_TILE and the COM image
-        // list API. For the initial TB_SETIMAGELIST of each Programs menu
-        // use the shell's small icons. Leave later changes to the toolbar.
+        // For the initial TB_SETIMAGELIST of each Programs menu use
+        // the shell's small icons. Leave later changes to the toolbar.
         const bool menu = a[1] == 0x430 && !a[2] && !a[3] &&
             XpLuna::Class(a[0],"ToolbarWindow32") && XpLuna::Class(User::Parent(a[0]),"MenuSite") &&
             !Send(a[0],0x418,0,0); // TB_BUTTONCOUNT
-        const bool tiles = a[1] == 0x108e && a[2] == 4 && XpLuna::Class(a[0],"SysListView32") &&
-            XpLuna::Class(User::Parent(a[0]),"SHELLDLL_DefView");
+        // System32 COMCTL32 v5 ignores LVM_SETVIEW. Its LVS_TYPEMASK
+        // values match the four standard modes. Use the existing large
+        // icon representation for LV_VIEW_TILE and restore the image lists
+        // after leaving a folder's private thumbnail view.
+        const bool view = (a[1] == 0x108e || a[1] == 0x108f) && XpLuna::Class(a[0],"SysListView32") &&
+            XpLuna::Class(User::Parent(a[0]),"SHELLDLL_DefView") &&
+            XpLuna::Class(User::Parent(User::Parent(a[0])),"CabinetWClass");
+        const bool tiles = view && a[1] == 0x108e && a[2] == 4;
+        if (view) {
+            const unsigned style = User::Style(a[0]);
+            if (a[1] == 0x108f) return style & 3;
+            if (a[2] > 4) return ~0u;
+            const unsigned flags[] = {a[0],unsigned(-16),(style & ~3u) | (tiles ? 0u : a[2])};
+            if (style != flags[2]) Api("SetWindowLongA",flags);
+            if (!tiles) return (User::Style(a[0]) & 3) == a[2] ? 1 : ~0u;
+        }
         if (menu || tiles) {
             const unsigned get = ModuleProcedure(FindModule("SHELL32.DLL"),"Shell_GetImageLists",0);
             const unsigned out = get ? Allocate(8) : 0;

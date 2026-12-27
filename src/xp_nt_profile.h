@@ -22,6 +22,7 @@ struct Profile {
     bool display = false;
     char classic[712] = {}; // XP version 2 appearance scheme from Default User
     char startup[260] = {}, shutdown[260] = {}; // resolved XP session sound aliases
+    char default_startup[260] = {}, default_shutdown[260] = {};
     struct Entry {
         char path[96]; // also owns the selected Hardware Profiles\#### path
         const char *name;

@@ -79,6 +79,22 @@ def exercise(root, host):
                 raise AssertionError('Cut left the original behind')
             print(f'PASS XP desktop {verb} and Paste into My Documents, bytes, refresh and private pasteboard',
                   flush=True)
+        # Feed a private Mac file URL for the copied fixture back into XP.
+        # Only the Receive folder remains in the third desktop row.
+        paths = machine / 'private-files.txt'
+        paths.write_text(str(dst) + '\n')
+        log = run_desktop(host, machine, [
+            '0:wait=Shell_TrayWnd', f'2.5:pbfiles={paths}', '3.3:dblclick=34,257',
+            '4:wait=CabinetWClass|Receive', '4.8:keydown=11', '5:key=56', '5.2:keyup=11',
+            '6.8:tops=1', '7.6:menu=quit',
+        ], ('--desktop', '1024x768', '--exe', EXPLORER))
+        target = desk / 'Receive' / name
+        if ('HOST CLIPBOARD render format=15' not in log or not target.is_file()
+                or target.read_bytes() != data or dst.read_bytes() != data
+                or [w['title'] for w in tops(log)[-1]['windows'] if w['visible']
+                    and w['class'] in ('CabinetWClass','#32770')] != ['Receive']):
+            raise AssertionError('The Mac file offer did not paste into the desktop folder')
+        print('PASS private Mac file offer to XP desktop folder, original and copy intact', flush=True)
         if before != hive_digests(drive) or (machine / 'Runtime').exists():
             raise AssertionError('File transfer altered the hives or installed the legacy runtime')
 

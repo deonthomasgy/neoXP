@@ -15,8 +15,8 @@ unsigned Application::XpExplorerImport(const char *dll, const char *name, unsign
         unsigned argc, ordinal = 0;
     };
     if (XpRuntime::standalone) {
-        // XP's own helper attaches the frame's lifetime to its shell
-        // thread. The 9x compatibility provider has no corresponding export.
+        // Let XP SHLWAPI implement thread lifetime, IInputObject focus
+        // and accelerator routing, and IStream PIDL serialization.
         if (Same(dll,"SHLWAPI.DLL") && (name ? !strcmp(name,"SHCreateThreadRef") :
                 ordinal == 478 || ordinal == 479 || ordinal == 509 || ordinal == 512 || ordinal == 513))
             return 0;

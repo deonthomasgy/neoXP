@@ -56,9 +56,10 @@ Run the following commands from the repository root on the Mac with a built app 
 
 | Section | Verified behavior | Regression command |
 | --- | --- | --- |
-| 1 | XP SHELL32 can query a nonempty clipboard without calling a missing OLE function. About returns focus to My Computer. Closing the folder, dismissing the desktop menu with Escape and reopening it for Display Properties leave one responsive desktop. | `build/analysis-venv/bin/python tools/test_neoxp_desktop_commands.py` |
-| 2 | The XP travel log can save and reopen a folder location using an in-memory stream. My Computer and the local disk open in the same cabinet. | `build/analysis-venv/bin/python tools/test_neoxp_standalone.py` |
+| 1 | About returns focus to My Computer. With a nonempty clipboard, closing the folder, dismissing the desktop menu and reopening it for Display Properties leave one responsive desktop. Repositioning an icon, canceling a second drag and opening the moved icon work at 1024×768 and 1152×864. | `build/analysis-venv/bin/python tools/test_neoxp_desktop_commands.py` |
+| 2 | Back, Forward, Up and typed paths reuse one cabinet. File menu captions, Sample Pictures and Music links, Details, List, Icons and 18 color checks on JPEG, PNG and BMP thumbnails pass across refreshes. Tiles currently use large icons with the installed System32 common controls. | `build/analysis-venv/bin/python tools/test_neoxp_folders.py` |
 | 3 | The Control Panel and text-file verbs can launch supported programs from XP's installed associations. The registry bridge rejects an executable path outside the installed Notepad location. | `PYTHONPATH=tools python3 -m unittest tools/test_neoxp.py` |
 | 4 | Desktop Copy and Cut followed by Paste in My Documents transfer the original bytes on a private pasteboard. Local file tests cover canceled copies, read-only targets, collisions and replacement. | `build/analysis-venv/bin/python tools/test_neoxp_transfer.py` and `PYTHONPATH=tools python3 -m unittest tools/test_neoxp.py` |
+| 5–6 | XP's installed session sound is inherited when a theme removes the current mapping. An explicitly empty mapping and No Sounds remain silent. | `build/analysis-venv/bin/python tools/test_neoxp_launch.py` |
 
 Record verified behavior, remaining failures and focused test commands here as changes land. Keep desktop integration issues distinct from applications or drivers that need additional NT services. A shell command that depends on missing OS facilities stays open until its behavior is implemented and verified. The native host does not boot an NT kernel.
