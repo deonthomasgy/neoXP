@@ -6,6 +6,8 @@ neoXP runs 32-bit Windows XP programs on Apple silicon. The host is a native ARM
 
 Double-click **neoXP** to open the XP-only desktop in `~/neoXP-standalone`. The regular icon and the optional **neoXP Standalone** shortcut now open the same profile.
 
+The [XP desktop repair plan](docs/XP-DESKTOP-PLAN.md) tracks remaining shell work and its acceptance tests.
+
 | Launch | What opens | Required files |
 | --- | --- | --- |
 | Regular app | XP Explorer with Luna, Start, the taskbar, folder windows, System Properties and Display Properties | An extracted XP installation |

@@ -1,0 +1,55 @@
+# XP desktop repair plan
+
+The target is a usable Explorer session on Apple silicon with the installed 32-bit English XP Professional SP3 files. The ordinary neoXP icon must open `~/neoXP-standalone`, even with an old desktop profile present. The guest uses XP Explorer, System32 libraries, NT hives and the user's separate journal. macOS hosts the session and FEX translates the x86 programs. Keep automatic 9x media attachment, Windows Me files and the Setup VM out of this path.
+
+## Starting point
+
+Build `81b8298` passed the Mac checks for a cold launch, Luna, the startup sound, the two-column Start menu, selected shortcuts, folder activation, System and Display Properties, About Windows and `winver`. A subsequent interactive session stopped in XP SHELL32 after the About dialog closed and the desktop regained focus. The failing action needs a reproducible test. A single successful dialog launch is insufficient.
+
+Existing gaps include desktop items that cannot open, unsupported Start commands, a limited program launcher, missing thumbnails and incomplete file operations. The sections below define the work and the evidence required to close it. An unavailable-command notice can prevent a crash but does not count as a working command.
+
+## 1. Desktop and context menus
+
+Reproduce the Explorer stop after closing My Computer. Exercise blank space, each standard desktop icon and ordinary files using the mouse and keyboard. Trace the failing shell or COM call, implement its supported behavior and preserve focus when menus dismiss. Cover Refresh, Arrange Icons, New Folder, Properties, keyboard shortcuts and icon positions across restart. Inspect `x86_xp_boot.inc`, `x86_xp_taskband.inc` and the USER menu and notification paths.
+
+**Pass when** repeated open, close, right-click, Escape and Properties cycles leave a responsive desktop. The test must verify the actual command result, no duplicate windows, and no exception or unimplemented call.
+
+## 2. Explorer navigation and folder views
+
+Exercise My Computer, C, My Documents, Pictures and Music. Follow folder shortcuts including Sample Pictures. Fix parent and child item identifiers, address entry, Back, Forward, Up, view changes, menu captions and folder refresh. Use XP's installed shell resources and image providers. Cover details and thumbnail views without unbounded callbacks.
+
+**Pass when** folder navigation returns the expected paths and contents, shortcuts activate once, localized labels replace raw class IDs, thumbnails represent the source pictures, and closing the last folder leaves Explorer responsive.
+
+## 3. Start, Run and program activation
+
+Test both Start columns, shared and per-user Programs, pins, keyboard activation, recent items, Search, Help, Printers and Control Panel. Resolve shortcuts, document associations, quoted arguments and working directories through XP's shell. Handle a missing or unsupported application as a recoverable user-visible error. Check the existing special-place handlers and the process launch path before adding a new route.
+
+**Pass when** each installed and supported target opens once with the correct arguments. Search returns real fixture files. Run handles success, an invalid command and retry. The menu dismisses, focus follows the target and an unsupported program cannot take down Explorer.
+
+## 4. File operations and Recycle Bin
+
+Use a disposable fixture tree in the XP drive. Exercise create, rename, copy, cut, paste, drag, drop, delete, undo, restore and empty. Implement shell file operations, clipboard formats, recycle metadata and shell change notifications where needed. Respect user cancellation, read-only media, name collisions and existing files. Keep destructive test cases confined to the fixture.
+
+**Pass when** directory contents, file bytes, visible listings, recycle counts and restored paths agree after every operation and after relaunch. A canceled or failed operation must preserve the originals.
+
+## 5. Control Panel, themes and desktop settings
+
+Open installed applets from the Control Panel folder, Run and the desktop context menus. Verify XP identity and hardware information. Cover wallpaper selection and placement, Luna and Classic, fonts, DPI, screen size and the confirmation timer. Test the XP-only drive independently of any compatibility tests. Keep user settings in its journal.
+
+**Pass when** Apply, OK, Cancel and timed rollback have the expected effect, input coordinates match the new desktop, and accepted changes survive a cold launch. No 9x system applet may appear.
+
+## 6. Taskbar, notification area and session lifecycle
+
+Check multiple task buttons, activation, minimize and restore, Alt+Tab, Show Desktop, tray icons, clock and taskbar menus. Exercise guest logoff, shutdown, restart, host quit, repeated launches and recovery after an application failure. Keep host power actions separate from guest controls. Honor a canceled close and preserve open documents.
+
+**Pass when** one desktop owns one taskbar and the right buttons across launches, closing a child leaves the desktop usable, and guest controls affect only the guest. Verify journal persistence, shutdown sound selection and clean relaunch.
+
+## 7. Integrated verification and release
+
+Start sections 1–3 independently, then integrate shared shell, menu and launch changes before testing the remaining sections. Use separate worktrees and private APFS copies. Run the existing XP-only suites, focused regressions for sections 1–6 and a combined long session on the same profile. Include a fresh journal, an existing journal, stale compatibility settings, a missing XP profile and an unrelated mounted disc. Repeat at 1024×768 and a second supported size. Check taskbar and folder responsiveness after each transition. Track guest windows, handles and memory over repeated cycles.
+
+**Pass when** the combined session and cold restart finish without guest stops, stale windows, repeated resource growth, altered source hives, unwanted media or legacy libraries. Verify the native binary, state layout, signed app and disk image. Preserve the previous bundle and user journal during replacement. Recheck the normal launch and About Windows on the installed build. Keep guest files, screenshots, raw reports, license details and local paths out of source control.
+
+## Progress and scope
+
+Record verified behavior, remaining failures and focused test commands here as changes land. Keep desktop integration issues distinct from applications or drivers that need additional NT services. A shell command that depends on missing OS facilities stays open until its behavior is implemented and verified. The native host does not boot an NT kernel.
