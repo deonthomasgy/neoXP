@@ -18,7 +18,7 @@ from PIL import Image, ImageChops
 
 from host_window_lists import tops, window
 from test_neoxp_apps import ROOT, hive_digests
-from test_neoxp_desktop import clone_xp_desktop, run_desktop
+from test_neoxp_desktop import COMCTL_V6, clone_xp_desktop, open_desktop_item, run_desktop
 from test_neoxp_launch import EXPLORER
 
 START = ['0:wait=Shell_TrayWnd']
@@ -29,6 +29,8 @@ FAILURE = re.compile(r'FAULT BOX|CRASHREPORT|NEO98 HOST (?:failed|deadline)|EXCE
 
 def snapshots(log, count):
     frames = tops(log)
+    if COMCTL_V6.lower() not in log.lower():
+        raise AssertionError('Explorer did not load the installed XP SP3 common controls')
     if FAILURE.search(log) or len(frames) != count:
         raise AssertionError(f'XP guest error or incomplete input ({len(frames)} of {count} checkpoints)')
     for index, frame in enumerate(frames):
@@ -53,8 +55,9 @@ def desktop(host, machine, steps, size='1024x768'):
 
 def tasks(host, machine):
     log = desktop(host, machine, [
-        '2.8:dblclick=34,257', '3.6:wait=CabinetWClass|My Computer', '4.5:dblclick=16,94',
-        '5.3:wait=CabinetWClass|My Documents', '6.8:tops=2', '7:click=163,752', '7.4:move=500,500',
+        *open_desktop_item(2.1, 'My Computer'),
+        *open_desktop_item(4.3, 'My Documents', '11,696'),
+        '6.8:tops=2', '7:click=163,752', '7.4:move=500,500',
         '8.5:tops=1', '9:click=163,752', '9.4:move=500,500', '10.5:tops=1',
         '11:click=163,752', '11.4:move=500,500', '12.5:tops=1', '13:click=337,752', '14.5:tops=1',
         '15:keydown=12', '15.1:key=09', '15.2:keyup=12', '16:tops=1',
@@ -82,9 +85,8 @@ def chooser(host, machine):
     # the private test machine.
     shots = [machine / f'chooser-{i}.ppm' for i in range(6)]
     log = desktop(host, machine, [
-        '2.4:click=320,301', '2.7:key=24', '3:type=My Computer', '4:key=0d',
-        '4.5:wait=CabinetWClass|My Computer', '5.8:click=11,696', '6.1:key=24',
-        '6.4:type=My Documents', '7.4:key=0d', '8:wait=CabinetWClass|My Documents',
+        *open_desktop_item(2.4, 'My Computer'),
+        *open_desktop_item(5.8, 'My Documents', '11,696'),
         '9.3:tops=1', f'9.5:shot={shots[0]}', '10:keydown=12', '10.1:key=09',
         f'11:shot={shots[1]}', '11.3:tops=1', '11.5:key=09', f'12.3:shot={shots[2]}',
         '12.5:tops=1', '12.7:key=1b', '13:keyup=12', f'13.8:shot={shots[3]}',
@@ -123,8 +125,8 @@ def clock(host, machine):
         '5:rclick=762,583', '6:tops=2', '6.4:key=1b', '7:tops=1',
         '7.8:rclick=577,582', '8.5:key=26', '8.7:key=0d', '10:tops=2', '10.6:key=1b',
         '11.2:tops=1', '11.5:dblclick=762,583', '14.3:tops=2', '14.6:key=1b',
-        '15.6:tops=1', '16:click=320,301', '16.3:key=24', '16.6:type=My Computer',
-        '17.6:key=0d', '19.3:tops=1', '19.6:menu=quit'], '800x600')
+        '15.6:tops=1', *open_desktop_item(16, 'My Computer'),
+        '19.3:tops=1', '19.6:menu=quit'], '800x600')
     frames = snapshots(log, 9)
     for i in (0, 2):
         if not any(w['class'] == '#32768' and w['visible'] for w in frames[i]['windows']):
@@ -139,6 +141,24 @@ def clock(host, machine):
             or r'dll mapped c:\windows\system32\timedate.cpl ' not in log.lower()):
         raise AssertionError('XP clock or installed Date and Time applet did not initialize')
     print('PASS 800x600 taskbar menus, Properties, XP tray clock and Date and Time', flush=True)
+
+
+def panel_clock(host, machine):
+    # Select by the applet's installed label so other Control Panel entries
+    # can come and go without changing the action under test.
+    log = desktop(host, machine, [
+        '2.7:click=22,752', '3.8:click=236,482', '5:wait=CabinetWClass|Control Panel',
+        '6.8:tops=2', '7.6:key=24', '7.9:type=Date and Time', '9.1:key=0d',
+        '10:wait=#32770|Date and Time Properties', '12:tops=2', '12.4:key=1b',
+        '13.2:tops=1', '13.6:menu=quit'])
+    panel, clock_sheet, restored = snapshots(log, 3)
+    foreground(panel, 'CabinetWClass', 'Control Panel')
+    foreground(clock_sheet, '#32770', 'Date and Time Properties')
+    foreground(restored, 'CabinetWClass', 'Control Panel')
+    if (panel['foreground'] != restored['foreground'] or 'class=ClockWndMain' not in log
+            or r'dll mapped c:\windows\system32\timedate.cpl ' not in log.lower()):
+        raise AssertionError('Control Panel did not run the installed XP clock')
+    print('PASS Control Panel > Date and Time, then Escape to the original panel', flush=True)
 
 
 def tray_demo(machine):
@@ -168,7 +188,7 @@ def tray(host, machine):
     log = desktop(host, machine, [
         r'2.5:guestopen=C:\SessionTray.exe', '4.3:tops=2', '5:click=940,750', '6:tops=2',
         '6.5:rclick=940,750', '7.5:tops=2', '7.9:close=Removed', '9.2:tops=1',
-        '9.6:dblclick=34,257', '11:tops=1', '11.5:menu=quit'])
+        *open_desktop_item(9.6, 'My Computer'), '12.5:tops=1', '13:menu=quit'])
     frames = snapshots(log, 5)
     for i, expected in enumerate(('Added', 'Updated', 'Removed')):
         client = window(frames[i], 'XpSessionTray')
@@ -261,7 +281,7 @@ def lifecycle(host, machine):
     with journal.open('ab') as out:
         out.write(struct.pack('<BH', 3, len(event)) + event + b'\0\0' + struct.pack('<II', 1, 1) + b'\0')
     # After the re-exec timestamps start at zero again.
-    ready = ['11.3:tops=1', '11.8:dblclick=34,257', '13.3:tops=1', '13.6:menu=quit']
+    ready = ['11.3:tops=1', *open_desktop_item(11.8, 'My Computer'), '14.6:tops=1', '15:menu=quit']
     log = end_session(host, machine, [
         '2.7:click=22,752', '3.8:key=26', '4:key=0d', '5.4:tops=2', '5.8:key=28',
         '6.3:tops=2', '6.7:button=OK'] + ready, 2, silent=True)
@@ -287,7 +307,7 @@ def exercise(root, host):
         machine = Path(folder).resolve()
         drive = clone_xp_desktop(root / 'C', machine)
         hives = hive_digests(drive)
-        for check in (tasks, chooser, tray, clock, veto, lifecycle):
+        for check in (tasks, chooser, tray, clock, panel_clock, veto, lifecycle):
             check(host, machine)
         if hive_digests(drive) != hives or (machine / 'Runtime').exists():
             raise AssertionError('Expected unchanged XP hives and no legacy runtime')

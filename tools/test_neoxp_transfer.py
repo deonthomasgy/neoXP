@@ -7,10 +7,9 @@ from pathlib import Path
 import re
 import tempfile
 
-from host_window_lists import tops
 from test_neoxp_apps import ROOT, hive_digests
-from test_neoxp_desktop import clone_xp_desktop, run_desktop
-from test_neoxp_launch import EXPLORER
+from test_neoxp_desktop import clone_xp_desktop
+from test_neoxp_desktop_commands import desktop, visible
 
 
 def canceled_move(host, machine, src, dst, data):
@@ -21,17 +20,15 @@ def canceled_move(host, machine, src, dst, data):
     dump = machine / 'retry.txt'
     newer, saved = machine / 'newer.txt', machine / 'saved.txt'
     newer.write_bytes(b'new pasteboard selection')
-    log = run_desktop(host, machine, [
-        '0:wait=Shell_TrayWnd', '2.4:click=36,343', '2.8:keydown=11',
-        '3:key=58', '3.2:keyup=11', '4.5:dblclick=35,94',
+    _, frames = desktop(host, machine,
+        '2.1:click=520,340', '2.4:type=Transfer', '2.8:keydown=11',
+        '3:key=58', '3.2:keyup=11', '4.5:type=My D', '4.9:key=0d',
         '5.3:wait=CabinetWClass|My Documents', '6:keydown=11', '6.2:key=56',
         '6.4:keyup=11', '8:tops=2', '8.2:key=1b', f'9:pbdump={dump}',
         '9.4:keydown=11', '9.6:key=56', '9.8:keyup=11', '11:tops=2',
         f'11.2:pbtext={newer}', '11.8:key=1b', '12.7:tops=1',
-        f'13:pbdump={saved}', '13.5:menu=quit',
-    ], ('--desktop', '1024x768', '--exe', EXPLORER))
-    prompts = [[w['title'] for w in f['windows'] if w['visible'] and w['class']=='#32770']
-               for f in tops(log)]
+        f'13:pbdump={saved}', '13.5:menu=quit')
+    prompts = [[w['title'] for w in visible(f, '#32770')] for f in frames]
     if prompts != [['Confirm File Replace'], ['Confirm File Replace'], []]:
         raise AssertionError('A canceled cut could not be retried')
     if (dst.read_bytes() != other or src.read_bytes() != data or
@@ -77,16 +74,17 @@ def exercise(root, host, *, multiple=False):
         for verb, key, effect in cases:
             dump = machine / f'{verb}.txt'
             after = machine / f'{verb}-after.txt'
-            select = ['3:click=36,425'] if len(selected)==2 else []
+            # XP's desktop is a vertical list. Type-select the fixture,
+            # then extend to its only sibling file with Shift+Down.
+            select = ['2.8:keydown=10', '3:key=28', '3.1:keyup=10'] if multiple else []
             retry = ['9:keydown=11', '9.2:key=56', '9.4:keyup=11'] if effect==2 else []
-            log = run_desktop(host, machine, [
-                '0:wait=Shell_TrayWnd', '2.4:click=36,343', '2.8:keydown=11',
-                *select, f'3.3:key={key}', '3.6:keyup=11', f'4.2:pbdump={dump}',
-                '4.5:dblclick=35,94', '5.3:wait=CabinetWClass|My Documents',
+            log, frames = desktop(host, machine,
+                '2.1:click=520,340', '2.4:type=Transfer', *select,
+                '3.3:keydown=11', f'3.5:key={key}', '3.7:keyup=11', f'4.2:pbdump={dump}',
+                '4.5:type=My D', '4.9:key=0d', '5.3:wait=CabinetWClass|My Documents',
                 '6:keydown=11', '6.2:key=56', '6.4:keyup=11',
                 '8:tops=1', f'8.2:pbdump={after}', '8.4:key=74', *retry,
-                '10.8:tops=1', '11.3:menu=quit',
-            ], ('--desktop', '1024x768', '--exe', EXPLORER))
+                '10.8:tops=1', '11.3:menu=quit')
             if not re.search(r'HOST CLIPBOARD guest generation=\d+ text=0 files=[1-9]\d* effect=' +
                              str(effect) + r'\b', log):
                 raise AssertionError(f'{verb} did not publish the correct file drop effect')
@@ -100,7 +98,6 @@ def exercise(root, host, *, multiple=False):
                          'CopyFileExW' if verb=='Copy' else 'MoveFileW'):
                 if call not in log.splitlines():
                     raise AssertionError(f'{verb} did not reach {call}')
-            frames = tops(log)
             if len(frames) != 2:
                 raise AssertionError(f'{verb} did not reach both checkpoints')
             for frame in frames:
@@ -122,18 +119,17 @@ def exercise(root, host, *, multiple=False):
             print(f'PASS XP desktop {verb} and Paste into My Documents, bytes, refresh and private pasteboard',
                   flush=True)
         # Feed a private Mac file URL for the copied fixture back into XP.
-        # Only the Receive folder remains in the third desktop row.
         paths = machine / 'private-files.txt'
         paths.write_text(str(dst) + '\n')
-        log = run_desktop(host, machine, [
-            '0:wait=Shell_TrayWnd', f'2.5:pbfiles={paths}', '3.3:dblclick=34,257',
+        log, (opened,) = desktop(host, machine,
+            f'2.5:pbfiles={paths}', '2.9:click=520,340',
+            '3.3:type=Receive', '3.7:key=0d',
             '4:wait=CabinetWClass|Receive', '4.8:keydown=11', '5:key=56', '5.2:keyup=11',
-            '6.8:tops=1', '7.6:menu=quit',
-        ], ('--desktop', '1024x768', '--exe', EXPLORER))
+            '6.8:tops=1', '7.6:menu=quit')
         target = desk / 'Receive' / name
         if ('HOST CLIPBOARD render format=15' not in log or not target.is_file()
                 or target.read_bytes() != data or dst.read_bytes() != data
-                or [w['title'] for w in tops(log)[-1]['windows'] if w['visible']
+                or [w['title'] for w in opened['windows'] if w['visible']
                     and w['class'] in ('CabinetWClass','#32770')] != ['Receive']):
             raise AssertionError('The Mac file offer did not paste into the desktop folder')
         print('PASS private Mac file offer to XP desktop folder, original and copy intact', flush=True)

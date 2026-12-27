@@ -20,6 +20,11 @@ inline constexpr Size sizes[] = {
 inline constexpr unsigned size_count = sizeof sizes / sizeof *sizes;
 inline unsigned active_size = 0;
 
+// The native host may rasterize the installed XP faces once GDI knows
+// the guest's display DPI. The reader returns malloc-owned guest bytes.
+using ReadFont = bool (*)(const char *, unsigned char *&, unsigned &);
+inline void (*install_fonts)(ReadFont) = nullptr;
+
 inline unsigned SavedSize(const unsigned char *value, unsigned bytes)
 {
     for (unsigned i=1; i<size_count; ++i)

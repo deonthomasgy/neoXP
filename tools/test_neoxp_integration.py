@@ -18,7 +18,7 @@ from PIL import Image, ImageChops, ImageStat
 
 from host_window_lists import tops
 from test_neoxp_apps import ROOT, NOTEPAD, hive_digests
-from test_neoxp_desktop import clone_xp_desktop
+from test_neoxp_desktop import COMCTL_V6, clone_xp_desktop, open_desktop_item
 from test_neoxp_launch import CALC, finder
 
 DESKTOP = ('Progman', None)
@@ -55,13 +55,16 @@ class Session:
         self.step(delay, 'tops=3')
         self.frames.append((active, *others))
 
+    def open_folder(self, title):
+        self.steps.extend(open_desktop_item(self.time+.4, title))
+        self.time += 2.2
+
     def document(self, machine, fresh):
         # Deliver one private file to an empty Documents folder. On restart,
         # open the copy directly, without offering it to the clipboard again.
         if fresh:
             self.step(.2, f'pbfiles={machine}/files.txt')
-        self.step(.7, 'dblclick=34,94')
-        self.step(.3, 'wait=CabinetWClass|My Documents')
+        self.open_folder('My Documents')
         self.check(.8, DOCS)
         if fresh:
             self.step(.3, 'keydown=11')
@@ -70,7 +73,9 @@ class Session:
             self.check(1.8, DOCS)
         self.step(.3, 'key=74')
         self.check(1.1, DOCS)
-        self.step(.3, 'dblclick=43,126@CabinetWClass|My Documents')
+        self.step(.3, 'key=24')
+        self.step(.2, 'type=Session Transfer')
+        self.step(.7, 'key=0d')
         self.step(.6, f'wait=Notepad|{FILE} - Notepad')
         self.check(.8, ('Notepad', FILE + ' - Notepad'), DOCS)
         self.step(.3, f'close={FILE} - Notepad')
@@ -86,18 +91,23 @@ class Session:
         self.step(.4, 'wait=#32770|Display Properties')
         self.check(1, ('#32770', 'Display Properties'))
         self.step(.4, 'click=93,45@#32770|Display Properties')
-        # Pick a different wallpaper before canceling on the second boot.
-        row = 310 if fresh else 325
-        self.step(1.7, f'click=72,{row}@#32770|Display Properties')
-        self.step(2, 'button=OK' if fresh else 'button=Cancel')
+        self.step(1.7, 'click=72,310@#32770|Display Properties')
+        if not fresh:
+            # With XP's v6 list view, a click just below Autumn can still
+            # select Autumn. Choose Bliss by name before testing Cancel.
+            self.step(.3, 'key=24')
+            self.step(.5, 'type=Bliss')
+        self.preview = machine / 'preview.bmp'
+        self.picture = machine / 'C/WINDOWS/Web/Wallpaper' / ('Autumn.jpg' if fresh else 'Bliss.bmp')
+        self.step(1.5, f'shot={self.preview}')
+        self.step(.5, 'button=OK' if fresh else 'button=Cancel')
         self.check(2.3)
         self.step(.2, f'shot={machine}/done.bmp')
 
     def cycle(self):
         # New cabinets cascade. Anchor clicks to the current XP window, not
         # the absolute position the first cabinet occupied at startup.
-        self.step(.4, 'dblclick=34,257')
-        self.step(.3, 'wait=CabinetWClass|My Computer')
+        self.open_folder('My Computer')
         self.check(.7, COMPUTER)
         self.step(.2, 'click=236,42@CabinetWClass|My Computer')
         self.check(.5, COMPUTER, POPUP)
@@ -106,7 +116,11 @@ class Session:
         self.check(.5, ABOUT, COMPUTER)
         self.step(.3, 'button=OK')
         self.check(.6, COMPUTER)
-        self.step(.3, 'dblclick=43,126@CabinetWClass|My Computer')
+        # Group headers in XP's Tiles view move the drive independently
+        # of its cabinet. Activate the volume by its actual name.
+        self.step(.3, 'key=24')
+        self.step(.2, 'type=neoXP')
+        self.step(.7, 'key=0d')
         self.check(1.2, ('CabinetWClass', 'neoXP (C:)'))
         self.step(.3, 'keydown=12')
         self.step(.1, 'key=25')
@@ -123,7 +137,10 @@ class Session:
         self.check(.5, ('DV2ControlHost', 'Start Menu'))
         self.step(.2, 'key=52')
         self.step(.3, 'wait=#32770|Run')
-        self.check(.5, ('#32770', 'Run'))
+        # Leave Start before its normal hover tooltip appears over the
+        # next application. A stale popup must still fail the checks.
+        self.step(.2, 'move=620,500')
+        self.check(.3, ('#32770', 'Run'))
         self.step(.2, 'type=calc')
         self.step(.4, 'key=0d')
         self.step(.4, 'wait=SciCalc|Calculator')
@@ -133,6 +150,8 @@ class Session:
         self.check(1.1)
 
     def verify(self, log, require_disc):
+        if COMCTL_V6.lower() not in log.lower():
+            raise AssertionError('Explorer did not load the installed XP SP3 common controls')
         frames = tops(log)
         focus = re.findall(r'^NEO98 HOST tops .*?focus=(\w+)', log, re.M)
         counts = [{k: int(v) for k, v in re.findall(r'(\w+)=(\d+)', line)}
@@ -159,6 +178,8 @@ class Session:
             for klass, title in expected:
                 if title and windows[klass]['title'] != title:
                     raise AssertionError(f'Expected {title} at check {i+1}')
+            if expected[0] == ('#32770', 'Display Properties'):
+                wallpaper(self.preview, self.picture, self.size, dialog=windows['#32770']['frame'])
             if frame['foreground'] != windows[expected[0][0]]['id'] or key == '0':
                 raise AssertionError(f'Focus did not follow {expected[0][0]} at check {i+1}')
             if 'CabinetWClass' in windows:
@@ -199,21 +220,29 @@ def check_resources(samples):
           ('windows', 'gdi', 'kernel', 'threads', 'heap_bytes', 'committed_pages')), flush=True)
 
 
-def wallpaper(shot, path, size):
+def wallpaper(shot, path, size, *, dialog=None):
     with Image.open(shot) as screen, Image.open(path) as picture:
         if screen.size != size:
             raise AssertionError(f'Unexpected resolution {screen.size}')
-        area = (120, 30, size[0]-30, size[1]-65)
-        target = picture.convert('RGB').resize(size).crop(area)
+        if dialog is None:
+            area = (120, 30, size[0]-30, size[1]-65)
+            target = picture.convert('RGB').resize(size).crop(area)
+            tolerance = 16
+        else:
+            # The XP preview monitor moves with the cascaded property sheet.
+            x, y = dialog[:2]
+            area = (x+125, y+91, x+277, y+203)
+            target = picture.convert('RGB').resize((152, 112))
+            tolerance = 24
         delta = ImageChops.difference(screen.convert('RGB').crop(area), target)
-        if max(ImageStat.Stat(delta).mean) > 16:
+        if max(ImageStat.Stat(delta).mean) > tolerance:
             raise AssertionError('Wallpaper did not match the expected XP image')
 
 
 def run(host, machine, size, fresh, require_disc):
     resolution = f'{size[0]}x{size[1]}'
     print('Testing', resolution, 'fresh journal' if fresh else 'cold restart', flush=True)
-    for shot in ('boot.bmp', 'done.bmp'):
+    for shot in ('boot.bmp', 'preview.bmp', 'done.bmp'):
         (machine / shot).unlink(missing_ok=True)
     test = Session(machine, size)
     test.document(machine, fresh)

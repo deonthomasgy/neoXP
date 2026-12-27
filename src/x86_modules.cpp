@@ -362,7 +362,15 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
         if (Same(input, "browseui.dll")) input = "C:\\WINDOWS\\system32\\browseui.dll";
         if (Same(input, "linkinfo.dll")) input = "C:\\WINDOWS\\system32\\linkinfo.dll";
         if (Same(input, "version.dll")) input = "C:\\WINDOWS\\system32\\version.dll";
-        if (Same(input, "comctl32.dll")) input = "C:\\WINDOWS\\system32\\comctl32.dll";
+        if (Same(input, "comctl32.dll")) {
+            // Explorer uses the installed SP3 assembly. Keep the applets
+            // and profiles without this assembly on the System32 controls.
+            unsigned node=0;
+            const bool use6 = Same(modules[0].path,"C:\\WINDOWS\\explorer.exe") &&
+                !files.store.Lookup(XpDisplay::controls,node) && files.store.Get(node) &&
+                !(files.store.Get(node)->attributes&16);
+            input=use6 ? XpDisplay::controls : "C:\\WINDOWS\\system32\\comctl32.dll";
+        }
         if (Same(input, "shlwapi.dll")) input = "C:\\WINDOWS\\system32\\shlwapi.dll";
         if (Same(input, "shell32.dll")) input = "C:\\WINDOWS\\system32\\shell32.dll";
         // Only SHIMGVW requests GDI+ through this XP SP3 assembly.
@@ -734,6 +742,7 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
          Same(importer, "C:\\WINDOWS\\system32\\version.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\mydocs.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\urlmon.dll") ||
+         Same(importer, XpDisplay::controls) ||
          Same(importer, "C:\\WINDOWS\\system32\\comctl32.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\shell32.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\shlwapi.dll") ||
@@ -749,6 +758,27 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
         *address = app.NewImport(dll, name ? name : symbol, ~0u);
         return *address != 0;
     };
+    if (xp_shell && Same(importer,XpDisplay::controls) && Same(dll,"GDI32.DLL") && name) {
+        if (!strcmp(name,"GdiTransparentBlt")) {
+            *address = app.NewImport("NEOXP.NT","TransparentBlt",11);
+            return *address != 0;
+        }
+        if (!strcmp(name,"GdiGradientFill")) { *address=app.NewImport("NEOXP.NT",name,6);return *address!=0; }
+        if (!strcmp(name,"GdiAlphaBlend")) {
+            *address=app.NewImport("NEOXP.NT",name,11);
+            return *address!=0;
+        }
+    }
+    if (xp_shell && Same(importer,XpDisplay::controls) &&
+        (Same(dll,"UXTHEME.DLL") || Same(dll,"OLEACC.DLL"))) {
+        *address = app.XpExplorerImport(dll,name,ordinal);
+        return *address ? true : unavailable();
+    }
+    if (xp_shell && Same(dll,"USER32.DLL") && name && !strcmp(name,"SetWindowPos") &&
+        Same(importer,XpDisplay::controls)) {
+        *address=app.XpExplorerImport("NEOXP.EXPLORER","XPAlignRebar",0);
+        return *address!=0;
+    }
     if (xp_shell && (!binding || xp_library)) {
         *address = 0;
         if (Same(dll, "USER32.DLL") && name && !strcmp(name, "SendMessageW") &&
@@ -766,7 +796,7 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
         }
         if (!binding || Same(dll, "OLE32.DLL") || Same(dll, "OLEAUT32.DLL") ||
                  (Same(dll, "GDI32.DLL") && name && (!strcmp(name,"MaskBlt") || !strcmp(name,"CreateFontW")) &&
-                  Same(importer, "C:\\WINDOWS\\system32\\comctl32.dll")) ||
+                  (Same(importer, XpDisplay::controls) || Same(importer,"C:\\WINDOWS\\system32\\comctl32.dll"))) ||
                  (Same(dll, "USER32.DLL") && name && strcmp(name, "SendMessageW")) ||
                  (Same(dll, "SHLWAPI.DLL") && Same(importer, "C:\\WINDOWS\\system32\\browseui.dll")))
             *address = app.XpExplorerImport(dll, name, ordinal);
@@ -879,6 +909,7 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
     }
     else
         *address = app.ModuleProcedure(module, name, ordinal, 0, true);
+    if (!*address && xp_library && Same(importer,XpDisplay::controls)) return unavailable();
     if (!*address && xp_library && (Same(dll, "ADVAPI32.DLL") || Same(dll, "KERNEL32.DLL") ||
                                      Same(dll, "USER32.DLL")))
         return unavailable();

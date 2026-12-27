@@ -76,10 +76,15 @@ In Finder, press **Shift–Command–G**, enter `~/Applications`, then double-cl
 open -n /Applications/neoXP.app --args --machine "$HOME/neoXP-standalone" --exe 'C:\WINDOWS\explorer.exe'
 ```
 
-Explorer loads XP's own `shell32.dll`, `shlwapi.dll`, `comctl32.dll`, `browseui.dll`, `shdocvw.dll` and `msvcrt.dll` from System32. The XP-only profile needs no Windows Me installation.
+Explorer uses XP's own `shell32.dll`, `shlwapi.dll`, `browseui.dll`, `shdocvw.dll` and `msvcrt.dll` from System32. It loads XP SP3's version 6 common controls from WinSxS for grouped Tiles and other folder views. If the assembly is missing, Explorer uses XP's System32 controls with large icons in place of Tiles. The XP-only profile needs no Windows Me installation.
+
+On a Mac, Luna uses the XP installation's Tahoma, Trebuchet MS Bold and Franklin Gothic Medium fonts. The host renders the required sizes in memory. Missing faces fall back to the installed XP bitmap fonts.
 
 - Choose **My Computer → Help → About Windows** or enter `winver` in **Start → Run**. XP's own shell displays the version and service pack. The license link appears as plain text.
-- Open **My Computer → neoXP (C:)** to browse the extracted installation.
+- Open **My Computer → neoXP (C:)** to browse the extracted installation. Click **Folders** for the navigation tree. Use **Back**, **Forward** or **Up** to navigate in the same window.
+- Press **Ctrl+I** in a folder and choose **Add** to save it to Favorites. Press **F5** to refresh the list. Saved local shortcuts work across restarts. **Ctrl+H** opens the History pane. Browsing the web and recording web history are unavailable.
+- Use **Tools → Folder Options → View** to show or hide extensions for known file types. Press **F5** on the desktop to refresh its labels.
+- Click **Search** in Explorer or press **F3**. Enter a file name or a wildcard, set **Look in** to a folder on C and press **Enter**. Use **Customize** to exclude subfolders. Select a result and click **Open**. This local search is limited to the first 500 matches and skips hidden and system files.
 - Drag a desktop file onto a folder to move it. Hold **Ctrl** to copy or press **Esc** to cancel. Open **Recycle Bin** to restore a deleted item. Emptying the bin removes its contents permanently.
 - Open **Start → All Programs → Games → Minesweeper** or use the Calculator, Minesweeper and Notepad pins. XP's own shell merges shared and personal shortcuts and opens the installed links. The Pinball executable opens and closes, though full gameplay and audio are untested.
 - Choose **Start → Run** and enter `calc`, `winmine`, `notepad`, `pinball`, `sysdm.cpl` or `desk.cpl`. XP handles command lookup and error messages. The host currently accepts a limited set of guest programs.
@@ -88,10 +93,10 @@ Explorer loads XP's own `shell32.dll`, `shlwapi.dll`, `comctl32.dll`, `browseui.
 - Right-click **My Computer → Properties** to check the XP edition, service pack and virtual hardware.
 - Right-click the desktop and select **Properties**. Use **Desktop** to change the wallpaper and its position, or **Appearance** to change Luna's font size. Use **Settings → Advanced** for DPI. Quit and reopen neoXP after a DPI change.
 - Choose **Settings** in Display Properties to change resolution. Confirm the new size within 15 seconds to keep it. Otherwise XP restores the old size.
-- Use **Alt+Tab** to switch tasks. Press **Esc** while holding Alt to cancel. Double-click the tray clock to open Date and Time.
+- Use **Alt+Tab** to switch tasks. Press **Esc** while holding Alt to cancel. Double-click the tray clock or choose **Control Panel → Date and Time** to open the XP calendar.
 - Use **Start → Turn Off Computer** for guest shutdown or restart. If Notepad asks to save a document, **Cancel** keeps the session open.
 
-All Programs lists the installed shortcuts, including programs that cannot run yet. Run lets you correct a command after a failed launch. My Pictures supports JPEG, PNG and BMP thumbnails. Tiles currently use large icons. Several Control Panel items, networking and some desktop commands remain incomplete. Save your work and quit neoXP with **Command–Q**.
+All Programs lists the installed shortcuts, including programs that cannot run yet. Run lets you correct a command after a failed launch. My Pictures supports JPEG, PNG and BMP thumbnails. Several Control Panel items, networking and some desktop commands remain incomplete. Save your work and quit neoXP with **Command–Q**.
 
 The host reads the XP shell mapping from the SOFTWARE hive and the startup and shutdown sound selections from XP's local user hives. It supports WAV files in the guest's `Windows\Media` folder. Discs mounted by macOS stay outside the guest until you select **Machine → Mount ISO or folder as CD-ROM** or use `--cdrom`.
 
@@ -149,6 +154,8 @@ python3 tools/test_neoxp_launch.py
 python3 tools/test_neoxp_standalone.py
 python3 tools/test_neoxp_desktop_commands.py
 python3 tools/test_neoxp_folders.py
+python3 tools/test_neoxp_sidebar.py
+python3 tools/test_neoxp_options.py
 python3 tools/test_neoxp_start.py
 python3 tools/test_neoxp_transfer.py
 python3 tools/test_neoxp_files.py

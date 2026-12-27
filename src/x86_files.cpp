@@ -72,6 +72,7 @@ unsigned Application::NextFile(unsigned slot, unsigned output)
     while (!files.store.EnumerateNext(find.directory, find.index, id))
     {
         const auto *node = files.store.Get(id);
+        if (find.directories_only && !(node->attributes & 16)) continue;
         // A FAT directory search matches the long name or the 8.3 alias.
         if (!Match(find.pattern, node->name) && !(*node->alias && Match(find.pattern, node->alias)))
             continue;
@@ -286,8 +287,14 @@ unsigned Application::FileApi(ApiName name, const unsigned *a)
         last_error = 6;
         return 0;
     }
-    API(FindFirstFileA)
+    API(FindFirstFileA) API(FindFirstFileExA)
     {
+        const bool extended = API_IS(name,"FindFirstFileExA");
+        if (extended && (a[1] || a[3] > 1 || a[4] || a[5])) {
+            last_error = 87;
+            return Files::Invalid;
+        }
+        const unsigned output = a[extended ? 2 : 1];
         char input[260], directory[260];
         const char *path = ReadString(a[0]);
         if (strlen(path) >= sizeof input || !*path)
@@ -353,18 +360,22 @@ unsigned Application::FileApi(ApiName name, const unsigned *a)
                 auto &find = file_searches[i];
                 find.used = true;
                 find.device = Files::IsDeviceName(pattern);
+                // XP's Favorites picker uses FindExSearchLimitToDirectories.
+                // Preserve that filter on each subsequent FindNextFile.
+                find.directories_only = extended && a[3] == 1;
                 find.directory = id;
                 find.index = 0;
                 // The root of a drive has no "." and "..".
                 find.dots = files.store.Get(id)->parent == Files::Invalid ? 2 : 0;
                 strcpy(find.pattern, pattern);
                 if (find.device) {
+                    if (find.directories_only) { find.used=false; last_error=2; return Files::Invalid; }
                     unsigned data[80]{};data[0]=0x20;
                     memcpy((char*)data+44,pattern,strlen(pattern)+1);
-                    if (!Store(a[1],data,FindDataBytes)) {find.used=false;return Files::Invalid;}
+                    if (!Store(output,data,FindDataBytes)) {find.used=false;return Files::Invalid;}
                     return 0x30000000|(find.generation<<8)|i;
                 }
-                if (NextFile(i, a[1]))
+                if (NextFile(i, output))
                     return 0x30000000 | (find.generation << 8) | i;
                 find.used = false;
                 last_error = 2;

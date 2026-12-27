@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "gdi.h"
+#include "gdi_alpha.h"
 #include <new>
 #include <stdlib.h>
 #if defined(__APPLE__) || defined(__linux__)
@@ -2577,6 +2578,7 @@ bool BitBlt(HDC target, int x, int y, int w, int h, HDC source, int sx, int sy, 
     return result;
 }
 
+#include "gdi_alpha.inc"
 #include "gdi_caret.inc"
 #include "gdi_focus_rect.inc"
 #include "gdi_region_brush.inc"

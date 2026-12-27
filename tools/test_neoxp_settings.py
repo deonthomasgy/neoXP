@@ -57,13 +57,15 @@ def desktop(frame, size=(1024, 768)):
 
 
 def applets(host, machine):
-    # SP3's Control Panel displays Display, Printers and Faxes, System.
+    # Select by installed name because Date and Time and other supported
+    # applets change the icon order in this folder.
     log, frames = session(host, machine,
-        '2.5:click=22,752', '3.5:click=232,473', '4.5:wait=CabinetWClass|Control Panel',
-        '4.9:tops=1', '5.5:dblclick=216,159', '7:tops=2', '7.6:key=1b',
-        '9:dblclick=67,159', '10.8:tops=2', '11.5:key=1b',
-        '13:dblclick=143,159', '15.5:tops=1', '16.5:close=Printers and Faxes',
-        '17.8:tops=1', '18:menu=quit')
+        '2.5:click=22,752', '3.5:click=236,482', '4.5:wait=CabinetWClass|Control Panel',
+        '5.5:tops=1', '6:key=24', '6.3:type=System', '7.2:key=0d',
+        '8.8:tops=2', '9.4:key=1b', '10.5:key=24', '10.8:type=Display', '11.7:key=0d',
+        '13.5:tops=2', '14.2:key=1b', '15.3:key=24', '15.6:type=Printers and Faxes',
+        '16.5:key=0d', '18.8:tops=1', '19.7:close=Printers and Faxes',
+        '21:tops=1', '21.3:menu=quit')
     panel, system, display, printers, done = frames
     start = active(panel, 'Control Panel', dialogs=0, folders=1)
     active(system, 'System Properties', folders=1)
@@ -78,9 +80,9 @@ def applets(host, machine):
     print('PASS Control Panel > System, Display, Printers and Faxes and close', flush=True)
 
     _, (display, system, done) = session(host, machine,
-        '2.5:click=22,752', '3.5:click=234,572', '4.5:wait=#32770|Run',
+        '2.5:click=22,752', '3.5:key=52', '4.5:wait=#32770|Run',
         '5.2:type=desk.cpl', '5.8:key=0d', '7.5:tops=1', '8:key=1b',
-        '9.4:click=22,752', '10.3:click=234,572', '11:wait=#32770|Run',
+        '9.4:click=22,752', '10.3:key=52', '11:wait=#32770|Run',
         '11.5:type=control sysdm.cpl', '12:key=0d', '14.1:tops=1', '14.5:key=1b',
         '15.3:tops=1', '16:menu=quit')
     active(display, 'Display Properties')
@@ -96,6 +98,9 @@ def picture(machine, name, source='Autumn.jpg', placement='Stretch', *, outside=
         actual = screen.convert('RGB')
     area = (475 if outside else 135, 30, size[0]-25, size[1]-50)
     if source is None:
+        # The SP3 desktop places its Recycle Bin at bottom right. Only
+        # sample the solid desktop area, leaving that icon and label out.
+        area = (area[0], area[1], size[0]-110, area[3])
         if max(ImageStat.Stat(actual.crop(area)).stddev) > 1:
             raise AssertionError('Classic did not clear the wallpaper')
         return
@@ -187,7 +192,7 @@ def resolution(host, machine):
 
 
 def identity(host, machine):
-    log, (general, hardware, done) = session(host, machine, '2.7:rclick=34,257',
+    log, (general, hardware, done) = session(host, machine, '2.7:rclick=34,15',
         '3.3:key=26', '3.7:key=0d', '4.4:wait=#32770|System Properties', '5.6:tops=2',
         '6.2:click=174,45@#32770|System Properties', '7.4:tops=2', '7.8:key=1b',
         '9:tops=1', '9.4:menu=quit')
@@ -206,7 +211,7 @@ def identity(host, machine):
 
     # The shell stub depends on the NT Network Connections service. This
     # checks that the guest explains its absence and can dismiss the notice.
-    log, (notice, done) = session(host, machine, '2.4:rclick=34,15', '3.5:key=26',
+    log, (notice, done) = session(host, machine, '2.4:rclick=34,94', '3.5:key=26',
         '3.9:key=0d', '5.5:tops=2', '5.9:key=1b', '6.7:tops=1', '7:menu=quit')
     active(notice, 'Network Connections')
     active(done, 'Program Manager', dialogs=0)

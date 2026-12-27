@@ -203,6 +203,55 @@ void software() {
     assert(!Software(f.file,other));
 }
 
+void folderOptions() {
+    Fixture f;
+    constexpr char path[] = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
+    auto option = [&](const char *key, const char *name, const char *target, unsigned root, const char *label) {
+        return f.key(key,{},{
+            f.string("Type","checkbox"), f.string("Text",label), f.string("RegPath",target),
+            f.string("ValueName",name), f.number("HKeyRoot",root), f.number("CheckedValue",1),
+            f.number("UncheckedValue",0), f.number("DefaultValue",1), f.string("Unrelated","ignored")});
+    };
+    const auto current = 0x80000001u;
+    const char *label = "@shell32.dll,-30503";
+    auto group = f.key("Folder",{
+        option("HideFileExt","HideFileExt",path,current,label),
+        option("FriendlyTree","FriendlyTree",path,0x80000002,label),
+        option("ClassicViewState","ClassicViewState","Software\\Other",current,label),
+        option("PersistBrowsers","OtherValue",path,current,label),
+        option("ShowInfoTip","ShowInfoTip",path,current,"@other.dll,-3"),
+        option("Other","Other",path,current,label),
+        f.key("DisableThumbCache",{},{f.string("Type","checkbox"),f.string("Text",label)})},
+        {f.string("Type","group"),f.string("Text","@shell32.dll,-30498"),
+         f.string("Bitmap","%SystemRoot%\\system32\\SHELL32.dll,4",2)});
+    auto explorer = f.key("Explorer",{f.key("Advanced",{group})});
+    auto windows = f.key("Windows",{f.key("CurrentVersion",{explorer})});
+    f.root(f.key("ROOT",{f.key("Microsoft",{windows})}));
+    XpNt::Profile p{};
+    ShellDefaults(Hive(f.file),p,false);
+    assert(p.shell_count==11);
+    unsigned fields = 0;
+    for (unsigned i=0; i<p.shell_count; ++i) {
+        const auto &v = p.shell[i];
+        assert(v.name && strcmp(v.name,"Unrelated"));
+        if (std::string(v.path)==std::string(path)+"\\Folder") continue;
+        assert(std::string(v.path)==std::string(path)+"\\Folder\\HideFileExt");
+        if (!strcmp(v.name,"Text"))
+            assert(!strcmp(v.text,"@C:\\WINDOWS\\system32\\shell32.dll,-30503"));
+        if (!strcmp(v.name,"HKeyRoot")) {
+            unsigned value;
+            std::memcpy(&value,v.text,4);
+            assert(v.type==4 && value==current);
+        }
+        ++fields;
+    }
+    assert(fields==8);
+    p.shell_count=sizeof p.shell/sizeof *p.shell-4;
+    const auto start=p.shell_count;
+    ShellDefaults(Hive(f.file),p,false);
+    assert(p.shell_count==start+3); // No room for another complete checkbox.
+}
+
 void systemHive() {
     Fixture f;
     const auto type = f.number("Type",32), start = f.number("Start",2);
@@ -301,6 +350,7 @@ void invalidData() {
 }
 int main() {
     software();
+    folderOptions();
     systemHive();
     sessionSounds();
     invalidData();

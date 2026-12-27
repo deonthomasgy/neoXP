@@ -93,10 +93,17 @@ inline constexpr Class Installed[] = {
     RecycleBin,
     {u"{d969a300-e7ff-11d0-a93b-00a0c90f2719}", Shell}, // New menu
     {u"{d912f8cf-0396-4915-884e-fb425d32943b}", Shell}, // Property Helper Object
+    {u"{6d5313c0-8c62-11d1-b2cd-006097df8c11}", Shell}, // Folder Options property pages
+    {u"{ef8ad2d1-ae36-11d1-b2d2-006097df8c11}", Browser}, // Global Folder Settings
+    {u"{af4f6510-f982-11d0-8595-00aa004cd6d8}", Browser}, // Registry Tree Options Utility
     {u"{7b8a2d94-0ac9-11d1-896c-00c04fb6bfc4}", Urlmon}, // Internet Security Manager
     {u"{7b8a2d95-0ac9-11d1-896c-00c04fb6bfc4}", Urlmon}, // Internet Zone Manager
     {u"{4a7ded0a-ad25-11d0-98a8-0800361b1103}", "C:\\WINDOWS\\system32\\mydocs.dll"},
     {u"{01e04581-4eee-11d0-bfe9-00aa005b4383}", Browser}, // Address Bar
+    {u"{efa24e61-b078-11d0-89e4-00c04fc9e26e}", Web}, // Favorites Band
+    {u"{efa24e62-b078-11d0-89e4-00c04fc9e26e}", Web}, // History Band
+    {u"{efa24e64-b078-11d0-89e4-00c04fc9e26e}", Web}, // Explorer Band
+    {u"{8856f961-340a-11d0-a96b-00c04fd705a2}", Web}, // Browser control
 };
 
 inline constexpr const char *Server(const unsigned (&id)[4])

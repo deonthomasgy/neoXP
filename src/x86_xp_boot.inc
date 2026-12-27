@@ -325,6 +325,22 @@
     }
     API_CASE("MallocMinimize") return 0;
 
+    API_CASE("StringFromCLSID") {
+        // Folder Options frees its OLESTR through the COM task allocator.
+        if (!a[1] || !virtual_memory.Access(a[1],4,true)) return 0x80070057;
+        Write32(a[1],0);
+        if (!a[0] || !virtual_memory.Access(a[0],16,false)) return 0x80070057;
+        constexpr unsigned size = 39 * sizeof(char16_t);
+        const unsigned text = XpExplorerApi("CoTaskMemAlloc",&size);
+        if (!text) return 0x8007000e;
+        const unsigned format[] = {a[0],text,39};
+        if (!XpExplorerApi("StringFromGUID2",format)) {
+            XpExplorerApi("CoTaskMemFree",&text);
+            return 0x80070057;
+        }
+        Write32(a[1],text);
+        return 0;
+    }
     API_CASE("StringFromGUID2") {
         unsigned id[4] = {};
         char16_t text[39] = {};
@@ -567,10 +583,9 @@
         return result;
     }
     API_CASE("FindFirstFileExW") {
-        if (a[1] || a[3] || a[4] || a[5]) { last_error = 87; return ~0u; }
-        const unsigned args[16] = {a[0],a[2]};
+        const unsigned args[16] = {a[0],a[1],a[2],a[3],a[4],a[5]};
         unsigned result = 0;
-        return XpUnicodeApi("FindFirstFileW",args,result) ? result : ~0u;
+        return XpUnicodeApi(name,args,result) ? result : ~0u;
     }
     API_CASE("MaskBlt") {
         // COMCTL32 uses MAKEROP4(DSTCOPY, SRCCOPY) for image lists.
@@ -660,7 +675,36 @@
     }
     API_CASE("WNetCloseEnum")
     API_CASE("WNetEnumResourceW") return 6; // No enumeration handle was issued.
+    // The v6 list view enumerates the primary display on marquee drags.
+    // Provide the same adapter and monitor as Display Properties.
+    API_CASE("EnumDisplayDevicesW")
     API_CASE("GetCurrentThemeName") return XpNtApi(name, a);
+    API_CASE("GetCurrentActCtx") {
+        // SP3 common controls capture the current activation context
+        // before creating property sheet pages. The process default is
+        // selected at load time, with no per-thread activation override.
+        if (!a[0] || !virtual_memory.Access(a[0],4,true)) { last_error=87; return 0; }
+        Write32(a[0],0);
+        return 1;
+    }
+    API_CASE("SetLayeredWindowAttributes") {
+        // The guest desktop paints into a shared screen DC. Decline
+        // layered tooltip fades so the shell can hide them immediately.
+        last_error=50;
+        return 0;
+    }
+    API_CASE("XPAlignRebar") {
+        // At initial layout the band parent still has zero height. Its
+        // toolbar stack is top aligned even while the first band is empty.
+        const unsigned parent=User::Parent(a[0]);
+        if (a[3] && !(a[6]&2) && (User::Style(a[0])&3)==1 &&
+            XpLuna::Class(a[0],"ReBarWindow32") && XpLuna::Class(parent,"WorkerW") &&
+            XpLuna::Class(User::Parent(parent),"CabinetWClass")) {
+            const unsigned move[]={a[0],a[1],a[2],0,a[4],a[5],a[6]};
+            return PositionApi("SetWindowPos",move);
+        }
+        return PositionApi("SetWindowPos",a);
+    }
     API_CASE("XPFolderMessage") {
         // The XP folder menu sends WM_SETREDRAW(FALSE) before rebuilding
         // its bands but does not re-enable drawing on the legacy toolbar.
@@ -680,7 +724,8 @@
         // values match the four standard modes. Use the existing large
         // icon representation for LV_VIEW_TILE and restore the image lists
         // after leaving a folder's private thumbnail view.
-        const bool view = (a[1] == 0x108e || a[1] == 0x108f) && XpLuna::Class(a[0],"SysListView32") &&
+        const bool view = (a[1] == 0x108e || a[1] == 0x108f) &&
+            FindModule(XpDisplay::controls)==ModuleCapacity && XpLuna::Class(a[0],"SysListView32") &&
             XpLuna::Class(User::Parent(a[0]),"SHELLDLL_DefView") &&
             XpLuna::Class(User::Parent(User::Parent(a[0])),"CabinetWClass");
         const bool tiles = view && a[1] == 0x108e && a[2] == 4;

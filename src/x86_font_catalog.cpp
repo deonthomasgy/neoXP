@@ -8,6 +8,7 @@
 #include "registry.h"
 #include "xp_runtime.h"
 #include "xp_font_sizes.h"
+#include "xp_luna_sizes.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -129,7 +130,8 @@ bool Install(const char *name)
     // A TrueType file goes to Win98's font driver, which the first one starts
     // (src/gdi_truetype.cpp).
     if (truetype)
-        return (GdiTrueType::Available() || GdiTrueType::Start(ReadGuestFile, QueryRegistry)) &&
+        return !XpRuntime::standalone &&
+               (GdiTrueType::Available() || GdiTrueType::Start(ReadGuestFile, QueryRegistry)) &&
                GdiFonts::InstallTrueType(name) != 0;
     const bool qualified = Leaf(name) != name;
     static const char *const directories[] = {"C:\\WINDOWS\\FONTS\\", "C:\\WINDOWS\\SYSTEM\\", "C:\\WINDOWS\\"};
@@ -292,6 +294,22 @@ unsigned Application::CreateMetricFont(const unsigned char *logfont)
 void Application::LoadInstalledFonts()
 {
     LoadDisplayDpi();
+    if (XpRuntime::standalone) {
+        if (GdiFonts::Count()) return;
+        // Keep the installed XP raster fonts for stock objects and dialog
+        // templates. Only named Luna requests select the added strikes.
+        const auto &set = XpDisplay::RasterFonts[XpDisplay::FontSet(Gdi::Dpi().logical_y)];
+        for (U i=0; i<4; ++i) {
+            char path[64];
+            snprintf(path,sizeof path,"C:\\WINDOWS\\Fonts\\%s",set[i]);
+            if (Install(path) && i<3) GdiFonts::SetRole(GdiFonts::Role(i),set[i]);
+        }
+        if (XpLuna::enabled && XpLuna::install_fonts)
+            XpLuna::install_fonts(ReadGuestFile);
+        if (const auto *system_face = GdiFonts::RoleFace(GdiFonts::SystemRole))
+            Gdi::SetDefaultFont(system_face->font.data, system_face->font.length);
+        return;
+    }
     Win98Frame::SetFontProvider([](int height)->Gdi::HFONT{
         if(!GdiFonts::Installed("MARLETT.TTF"))Install("MARLETT.TTF");
         const auto *face=GdiFonts::Match("Marlett",height,400,false,2);
@@ -304,10 +322,7 @@ void Application::LoadInstalledFonts()
     unsigned char *ini = nullptr;
     U size = 0;
     char boot[3][64] = {};
-    if (XpRuntime::standalone) {
-        const auto &set = XpDisplay::RasterFonts[XpDisplay::FontSet(Gdi::Dpi().logical_y)];
-        for (U i=0; i<3; ++i) snprintf(boot[i],sizeof boot[i],"%s",set[i]);
-    } else if (ReadGuestFile("C:\\WINDOWS\\SYSTEM.INI", ini, size))
+    if (ReadGuestFile("C:\\WINDOWS\\SYSTEM.INI", ini, size))
     {
         Section(ini, size, "boot", [&](const char *key, const char *value) {
             static const char *const keys[3] = {"fonts.fon", "fixedfon.fon", "oemfonts.fon"};
@@ -323,7 +338,7 @@ void Application::LoadInstalledFonts()
         static const char *const fallback[3] = {"vgasys.fon", "vgafix.fon", "vgaoem.fon"};
         U key = Registry::Missing;
         bool created = false;
-        const bool open = !XpRuntime::standalone && !registry.Open(registry.roots[5], "Display\\Settings", false, key, created);
+        const bool open = !registry.Open(registry.roots[5], "Display\\Settings", false, key, created);
         for (U i = 0; i < 3; ++i)
         {
             const Registry::Value *value = nullptr;

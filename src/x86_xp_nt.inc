@@ -6,6 +6,7 @@
 #include "xp_display.h"
 #include "xp_font_sizes.h"
 #include "xp_luna_sizes.h"
+#include "gdi_alpha.h"
 #include "xp_luna_draw.h"
 #include "user_settings.h"
 namespace X86
@@ -266,6 +267,15 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
     // No guest logon screen or fast user switching in the native host.
     API_CASE("IsWelcomeScreenEnabled") return 0;
     API_CASE("QueryThemeServices") return XpDisplay::luna ? 1 : 0;
+#include "x86_xp_gradient.inc"
+    API_CASE("GdiAlphaBlend") {
+        if (!Gdi::AlphaBlend(a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10]&~0x8000u)) {
+            last_error=87;
+            return 0;
+        }
+        User::DrawingChanged(a[0]);
+        return 1;
+    }
 #include "x86_xp_display.inc"
 #include "x86_xp_fonts.inc"
     API_CASE("ThemeSystemParametersInfoW") {

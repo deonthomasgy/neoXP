@@ -124,6 +124,14 @@ struct Application {
         assert(!strcmp(ReadString(a[1]),"program.lnk"));
         return Store(a[3],"C:\\Fixture",11);
     }
+    unsigned FileApi(ApiName name, const unsigned *a) {
+        assert(API_IS(name,"FindFirstFileExA") && !strcmp(ReadString(a[0]),"C:\\Favorites\\*"));
+        assert(!a[1] && a[2] && a[3] == 1 && !a[4] && !a[5]);
+        const unsigned directory = 16;
+        assert(Store(a[2],&directory,4) && Store(a[2]+44,"Test Folder",12));
+        assert(Store(a[2]+304,"TESTFO~1",9));
+        return 0x30000101;
+    }
     unsigned Api(const char *name, const unsigned *a) {
         if (!strcmp(name,"FindFirstChangeNotificationA")) {
             assert(!strcmp(ReadString(a[0]),"One") && a[1] == 1 && a[2] == 0x17);
@@ -302,6 +310,19 @@ int main()
     assert(!app.temporary && !memcmp(app.memory + 200, u"42", 6));
     assert(app.XpUnicodeApi("SetWindowTextW", args, result) && result == 1);
     assert(!app.temporary);
+    {
+        const char16_t path[] = u"C:\\Favorites\\*";
+        unsigned search[16] = {4000,0,5000,1};
+        assert(app.Store(4000,path,sizeof path));
+        assert(app.XpUnicodeApi("FindFirstFileExW",search,result) && result == 0x30000101);
+        unsigned attributes = 0;
+        assert(!app.temporary && app.Read(5000,&attributes,4) && attributes == 16);
+        assert(!memcmp(app.memory+5044,u"Test Folder",24));
+        assert(!memcmp(app.memory+5564,u"TESTFO~1",18));
+        search[2] = sizeof app.memory - 591;
+        assert(app.XpUnicodeApi("FindFirstFileExW",search,result) && result == ~0u);
+        assert(!app.temporary && app.last_error == 87);
+    }
     args[0] = 200;
     assert(app.XpUnicodeApi("CharNextW", args, result) && result == 202);
     args[0] = 204;

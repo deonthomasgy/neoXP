@@ -46,7 +46,9 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
                 if(!converted_glyphs&&n&&!app.Read(source,glyphs,n*2))return 0;
                 if(outline){
                     if(app.RecordingMetafile(dc)){app.last_error=50;return 0;}
-                    return Gdi::ExtTextOutGlyphs(dc,x,y,options&~0x10u,rect,glyphs,n,dx);
+                    return DrawShellText(dc,n,options&~0x10u,[&](unsigned offset,unsigned flags){
+                        return Gdi::ExtTextOutGlyphs(dc,x+int(offset),y+int(offset),flags,rect,glyphs,n,dx);
+                    });
                 }
                 // Installed raster fonts use byte character codes as glyph
                 // indices. The W call supplies one WORD per character.
@@ -66,7 +68,9 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
                 const U result=ok?app.GdiApi("ExtTextOutA",args):0;
                 app.Free(block);return result;
             }
-            return Gdi::ExtTextOutA(dc,x,y,options,rect,bytes,n,dx);
+            return DrawShellText(dc,n,options,[&](unsigned offset,unsigned flags){
+                return Gdi::ExtTextOutA(dc,x+int(offset),y+int(offset),flags,rect,bytes,n,dx);
+            });
         }
         U Measure(U,U n,U options){Gdi::SIZE size{};if(failed||!((options&0x10)?Gdi::GetTextExtentGlyphs(dc,glyphs,n,&size):Gdi::GetTextExtentPoint32A(dc,bytes,n,&size))){failed=true;return 0;}
             return (U(size.cx)&65535)|((U(size.cy)&65535)<<16);}

@@ -1,8 +1,56 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Exercise selected XP font deletion without a Windows installation.
+// Exercise XP common controls' drawing paths without a Windows installation.
 #include "gdi.h"
+#include "gdi_alpha.h"
 #include <cassert>
 #include <cstdio>
+
+static void alpha_blend()
+{
+    using namespace Gdi;
+    const auto before = LiveObjects();
+    // A premultiplied strip, including translucent red over opaque blue.
+    unsigned source[] = {0, 0x80800000, 0xff11a853};
+    unsigned target[12];
+    for (auto &pixel : target) pixel=0xff0000ff;
+    const auto src = CreateSurfaceDC({reinterpret_cast<unsigned char *>(source),3,1,12,32});
+    const auto dst = CreateSurfaceDC({reinterpret_cast<unsigned char *>(target),6,2,24,32});
+    constexpr unsigned perPixel = 0x01ff0000;
+    assert(src && dst);
+    assert(SaveDC(dst)==1 && IntersectClipRect(dst,1,0,5,1)>1);
+    assert(AlphaBlend(dst,0,0,6,2,src,0,0,3,1,perPixel));
+    for (unsigned i=0;i<12;++i) {
+        const unsigned expected = i==4 ? 0xff11a853 : (i==2 || i==3) ? 0xff80007f : 0xff0000ff;
+        assert(target[i]==expected);
+    }
+    assert(RestoreDC(dst,-1));
+    assert(AlphaBlend(dst,-1,1,3,1,src,0,0,3,1,0x01800000));
+    assert(target[6]==0xff4000bf && target[8]==0xff0000ff);
+    assert(AlphaBlend(dst,4,1,1,1,src,0,0,1,1,0x00ff0000));
+    assert(target[10]==0xff000000); // ignore source alpha
+    assert(AlphaBlend(dst,4,1,1,1,src,2,0,1,1,0) && target[10]==0xff000000);
+    assert(!AlphaBlend(dst,0,0,1,1,src,3,0,1,1,perPixel));
+    assert(!AlphaBlend(dst,0,0,-1,1,src,0,0,1,1,perPixel));
+    assert(!AlphaBlend(dst,0,0,1,1,src,0,0,1,1,perPixel|1));
+    assert(!AlphaBlend(dst,1,0,2,1,dst,0,0,2,1,perPixel));
+    assert(AlphaBlend(dst,4,1,2,1,dst,2,0,2,1,perPixel));
+    assert(target[10]==target[2] && target[11]==target[3]);
+    unsigned char rgb24[] = {0xff,0,0,0};
+    unsigned short rgb16[] = {0,0};
+    const auto other=CreateSurfaceDC({rgb24,1,1,4,24});
+    const auto small=CreateSurfaceDC({reinterpret_cast<unsigned char *>(rgb16),1,1,4,16});
+    assert(other && small);
+    assert(!AlphaBlend(dst,0,0,1,1,other,0,0,1,1,perPixel));
+    assert(AlphaBlend(other,0,0,1,1,src,1,0,1,1,perPixel));
+    assert(rgb24[0]==0x7f && !rgb24[1] && rgb24[2]==0x80);
+    assert(AlphaBlend(small,0,0,1,1,src,1,0,1,1,perPixel));
+    assert(rgb16[0]==0x4000);
+    assert(AlphaBlend(dst,0,0,1,1,small,0,0,1,1,0x00ff0000));
+    assert(target[0]==0xff800000); // 5-bit red 16 maps to 128 in DIBENG
+    assert(DeleteDC(src) && DeleteDC(dst) && DeleteDC(other) && DeleteDC(small));
+    assert(LiveObjects()==before);
+    puts("PASS XP premultiplied image strips, clipping, scaling, 16/24/32-bit surfaces and overlap checks");
+}
 
 int main()
 {
@@ -18,6 +66,7 @@ int main()
     const auto second = Gdi::CreateCompatibleDC();
     assert(first && second);
     const auto baseline = Gdi::LiveObjects();
+    alpha_blend(); // Compare after the DC stock objects have been initialized.
     for (unsigned i = 0; i < 128; ++i) {
         const auto font = Gdi::CreateFontMemory(glyph, sizeof glyph);
         assert(font && !Gdi::DeferFontDeletion(font));

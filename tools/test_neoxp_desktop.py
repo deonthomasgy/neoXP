@@ -16,6 +16,17 @@ from PIL import Image
 import import_xp
 
 ROOT = Path(__file__).resolve().parents[1]
+CONTROL_ASSEMBLY = ('x86_Microsoft.Windows.Common-Controls_'
+                    '6595b64144ccf1df_6.0.2600.5512_x-ww_35d4ce83')
+COMCTL_V6 = rf'DLL mapped C:\WINDOWS\WinSxS\{CONTROL_ASSEMBLY}\comctl32.dll '
+
+
+def open_desktop_item(start, title, position='320,301'):
+    # Return focus to the icon view, then navigate by display name. Both the
+    # saved positions and the order can change when the desktop is resized.
+    return [f'{start+delay:.1f}:{action}' for delay, action in (
+        (0, f'click={position}'), (.3, 'key=24'), (.6, f'type={title}'), (1.4, 'key=0d'),
+        (1.8, f'wait=CabinetWClass|{title}'))]
 
 
 def clone_xp_desktop(source, machine):
@@ -25,8 +36,8 @@ def clone_xp_desktop(source, machine):
             or drive.exists() or drive.is_symlink() or machine.resolve() != machine):
         raise ValueError('Expected an XP-only source and a new private machine')
     subprocess.run(['cp', '-cR', source, machine], check=True)
-    # XP enumerates regular files before My Computer. Preserve user-created
-    # items outside the test drive so they cannot receive our scripted input.
+    # Item placement depends on desktop contents and saved positions. Park
+    # user-created items outside the clone so scripted input cannot reach them.
     for user in ('Administrator', 'All Users'):
         desktop = drive / 'Documents and Settings' / user / 'Desktop'
         if desktop.resolve() != desktop:

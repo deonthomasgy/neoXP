@@ -8,6 +8,7 @@
 #include "xp_notify.h"
 #include "xp_file_transfer.h"
 #include "xp_start_dialog.h"
+#include "xp_search_band.h"
 namespace X86
 {
 unsigned Application::XpExplorerImport(const char *dll, const char *name, unsigned ordinal)
@@ -228,6 +229,7 @@ unsigned Application::XpExplorerApi(ApiName name, const unsigned *a)
             if (!c) {
                 unsigned node = 0;
                 const bool known = !strcasecmp(path,"C:\\WINDOWS\\system32\\sysdm.cpl") ||
+                    (XpRuntime::standalone && !strcasecmp(path,XpCompat::TimeDate)) ||
                     (XpDisplay::available && !strcasecmp(path,XpDisplay::panel));
                 return known && !files.store.Lookup(path,node) && !(files.store.Get(node)->attributes & 16);
             }

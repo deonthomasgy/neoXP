@@ -469,9 +469,10 @@ unsigned Application::CreateDialogTemplate(const unsigned char *data, unsigned l
             item.style &= ~0x10000u;
         }
         // XP Explorer and WINVER run SHELL32's own About procedure. The
-        // template may come from the service pack resource module.
+        // template may come from the service pack resource module. The
+        // license viewer is unavailable, even if v6 registered SysLink.
         if (XpRuntime::standalone && xp_compatibility && item.id == XpAbout::LicenseControl &&
-            type && !strcmp(type, "SysLink") && !User::FindClassAtom(type)) {
+            type && !strcmp(type, "SysLink")) {
             const unsigned source = ModuleIndex(instance);
             if (source != ModuleCapacity && (source == FindModule("C:\\WINDOWS\\system32\\shell32.dll") ||
                                              source == FindModule("C:\\WINDOWS\\system32\\xpsp1res.dll"))) {

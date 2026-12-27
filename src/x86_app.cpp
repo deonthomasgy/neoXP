@@ -7,6 +7,7 @@
 #include "xp_nt_version.h"
 #include "xp_shared_data.h"
 #include "xp_luna_shell.h"
+#include "xp_search_band.h"
 #include "moto_racer_compat.h"
 #include "win98_nonclient.h"
 #include "win16_machine.h"
@@ -5765,6 +5766,18 @@ unsigned Application::CallWindow(unsigned hwnd, unsigned message, unsigned wp, u
 unsigned Application::CallWindowProcedure(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned tail)
 {
     unsigned procedure = User::Procedure(hwnd), arguments[] = {hwnd, message, wp, lp};
+    // Search and F3 share the cabinet's hosted Search band. Defer
+    // positioning its local file controls until the band is laid out.
+    if (XpRuntime::standalone && xp_compatibility &&
+        (message == 5 || message == XpSearchBand::Layout || message == 0x111) &&
+        !strcasecmp(modules[0].path,"C:\\WINDOWS\\explorer.exe")) {
+        if (message == 0x111) {
+            if (XpSearchBand::Toolbar(hwnd,wp,lp)) return 0;
+        } else if (XpLuna::Class(hwnd,"Shell Embedding") && XpLuna::Class(User::Parent(hwnd),"OCHost")) {
+            if (message == XpSearchBand::Layout) return XpExplorerApi("XPLayoutSearchPane",arguments);
+            if (lp) User::PostMessage(hwnd,XpSearchBand::Layout,0,0);
+        }
+    }
     // Marshal OLE drops to the apartment that owns this registered view.
     // A message by itself supplies neither a stream nor an object pointer.
     if (message >= 0xc000 && xp_compatibility && XpRuntime::standalone) {
@@ -9552,6 +9565,9 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         if (state == Failed || state == Exited) return 0;
         if (found)
         {
+            if (message.message == 0x100 && xp_compatibility && XpRuntime::standalone &&
+                !strcasecmp(modules[0].path,"C:\\WINDOWS\\explorer.exe"))
+                XpSearchBand::Translate(message);
             // A drop of another process to a 32-bit window (CarryDrop); a
             // 16-bit window takes it where it is delivered
             // (Win16CarriedDrop).

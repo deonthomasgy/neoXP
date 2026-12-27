@@ -4878,7 +4878,7 @@ private:
     {
         bool used = false;
         unsigned directory = 0, index = 0, generation = 1;
-        bool device = false;
+        bool device = false, directories_only = false;
         unsigned dots = 2;   // "." and ".." still to come (0), one left (1), done (2)
         char pattern[256] = {};
     } file_searches[FileSearchCapacity];

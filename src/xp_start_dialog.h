@@ -14,7 +14,8 @@ namespace XpStart
 // manager. Their data comes exclusively from the mounted guest drive.
 constexpr char HelpTitle[] = "Help and Support - Windows XP Tour";
 constexpr char SearchTitle[] = "Search Results";
-enum Control : unsigned { SearchButton = 1, CloseButton, OpenButton, Query, Directory, List, Status, Text };
+enum Control : unsigned { SearchButton = 1, CloseButton, OpenButton, Query, Directory, List, Status, Text,
+                          QueryLabel, DirectoryLabel, Subfolders };
 
 // Only called for a successful Explorer launch of the installed Notepad.
 // Its XP file verb may leave spaces unquoted. A shortcut may instead have
@@ -55,7 +56,7 @@ inline bool RecentDocument(Files::Session &files, const std::string &line, const
     return file && !(file->attributes & (2|4|16|0x400));
 }
 
-inline std::vector<unsigned char> DialogTemplate(bool help)
+inline std::vector<unsigned char> DialogTemplate(bool help, bool pane=false)
 {
     std::vector<unsigned char> data;
     auto word = [&](unsigned n) { data.push_back(n & 255); data.push_back(n >> 8); };
@@ -71,14 +72,26 @@ inline std::vector<unsigned char> DialogTemplate(bool help)
         word(0xffff); word(atom); text(label); word(0);
         ++count;
     };
-    dword(0x80ca0a40); // WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, centered, foreground
-    dword(0);
-    word(0); word(0); word(0); word(396); word(232);
+    // The search band is a child of Explorer's embedded browser area.
+    // Standalone windows opened from Start have a caption and system menu.
+    dword(pane ? 0x52000440 : 0x80ca0a40);
+    dword(pane ? 0x10000 : 0); // WS_EX_CONTROLPARENT
+    word(0); word(0); word(0); word(pane ? 120 : 396); word(232);
     word(0); word(0);
-    text(help ? HelpTitle : SearchTitle);
-    word(8); text("MS Sans Serif");
+    text(pane ? "Search" : help ? HelpTitle : SearchTitle);
+    word(8); text(pane ? "Tahoma" : "MS Sans Serif");
     constexpr unsigned button = 128, edit = 129, label = 130, list = 131;
-    if (help) {
+    if (pane) {
+        item(label,QueryLabel,0,"All or part of the file &name",5,6,110,10);
+        item(edit,Query,0x00810080,"",5,18,110,14);
+        item(label,DirectoryLabel,0,"&Look in",5,37,110,10);
+        item(edit,Directory,0x00810080,"C:\\",5,49,110,14);
+        item(button,SearchButton,0x10001,"&Search",5,68,52,16);
+        item(button,OpenButton,0x10000,"&Open",63,68,52,16);
+        item(label,Status,0,"",5,89,110,20);
+        item(list,List,0x00b10101,"",5,112,110,98);
+        item(button,Subfolders,0x10003,"Search s&ubfolders",5,212,110,14);
+    } else if (help) {
         item(label,0xffff,0,"&Topics",9,9,109,10);
         item(label,Status,0x80,"",134,9,253,10);
         item(list,List,0x00a10101,"",9,23,118,179);
@@ -93,7 +106,7 @@ inline std::vector<unsigned char> DialogTemplate(bool help)
         item(label,Status,0x80,"Enter a file name or a pattern such as *.txt.",9,190,378,14);
         item(button,OpenButton,0x10000,"&Open",271,208,55,16);
     }
-    item(button,CloseButton,help ? 0x10001 : 0x10000,"Close",332,208,55,16);
+    if (!pane) item(button,CloseButton,help ? 0x10001 : 0x10000,"Close",332,208,55,16);
     data[8] = count;
     return data;
 }
@@ -104,13 +117,13 @@ struct Search {
     struct Folder { unsigned node, cursor; } stack[MaxDepth]{};
     unsigned depth = 0, matches = 0;
     char pattern[260]{};
-    unsigned truncated = 0;
+    unsigned truncated = 0, recursive = 1;
 
     bool Valid() const {
         return depth <= MaxDepth && matches <= MaxMatches && memchr(pattern,0,sizeof pattern);
     }
 
-    bool Begin(Files::Session &files, const char *root, const char *query) {
+    bool Begin(Files::Session &files, const char *root, const char *query, bool descend=true) {
         char path[260]{};
         unsigned node = 0;
         if (!root || (root[0] != 'C' && root[0] != 'c') || root[1] != ':' ||
@@ -118,6 +131,7 @@ struct Search {
             files.store.Lookup(path,node) || !files.store.Get(node) || !(files.store.Get(node)->attributes & 16) ||
             !query || strlen(query) > sizeof pattern - 3 || strpbrk(query,"\\/:|\"<>")) return false;
         *this = {};
+        recursive = descend;
         stack[depth++] = {node,0};
         // Plain words match any part of the long name. Explicit wildcards
         // use the same rules as FindFirstFile in the guest file service.
@@ -136,7 +150,7 @@ struct Search {
             if (store.EnumerateNext(dir.node,dir.cursor,node)) { --depth; continue; }
             const auto *file = store.Get(node);
             if (!file || (file->attributes & (2|4|0x400))) continue; // hidden, system, reparse point
-            if ((file->attributes & 16) && depth < MaxDepth) stack[depth++] = {node,0};
+            if (recursive && (file->attributes & 16) && depth < MaxDepth) stack[depth++] = {node,0};
             if (!FilePattern::Match(pattern,file->name)) continue;
             char path[260]{};
             if (!store.Path(node,path)) continue;

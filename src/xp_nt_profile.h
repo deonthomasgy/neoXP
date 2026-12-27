@@ -37,7 +37,8 @@ struct Profile {
         char text[260];
         unsigned type;
     };
-    ShellEntry shell[160] = {};
+    // Allow space for Explorer's installed Folder Options descriptors.
+    ShellEntry shell[320] = {};
     unsigned shell_count = 0;
     Entry values[32] = {};
     unsigned count = 0;

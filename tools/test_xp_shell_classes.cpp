@@ -28,6 +28,20 @@ int main()
     assert(XpShell::Server(id) == XpShell::Browser);
     assert(XpShell::Parse(u"{a5e46e3a-8849-11d1-9d8c-00c04fc99d61}", id));
     assert(XpShell::Server(id) == XpShell::Web);
+    assert(XpShell::Parse(u"{efa24e64-b078-11d0-89e4-00c04fc9e26e}", id));
+    assert(XpShell::Server(id) == XpShell::Web);
+    assert(XpShell::Parse(u"{efa24e61-b078-11d0-89e4-00c04fc9e26e}", id));
+    assert(XpShell::Server(id) == XpShell::Web);
+    assert(XpShell::Parse(u"{efa24e62-b078-11d0-89e4-00c04fc9e26e}", id));
+    assert(XpShell::Server(id) == XpShell::Web);
+    assert(XpShell::Parse(u"{8856f961-340a-11d0-a96b-00c04fd705a2}", id));
+    assert(XpShell::Server(id) == XpShell::Web);
+    assert(XpShell::Parse(u"{6D5313C0-8C62-11D1-B2CD-006097DF8C11}", id));
+    assert(XpShell::Server(id) == XpShell::Shell);
+    assert(XpShell::Parse(u"{EF8AD2D1-AE36-11D1-B2D2-006097DF8C11}", id));
+    assert(XpShell::Server(id) == XpShell::Browser);
+    assert(XpShell::Parse(u"{AF4F6510-F982-11D0-8595-00AA004CD6D8}", id));
+    assert(XpShell::Server(id) == XpShell::Browser);
     for (const auto &entry : XpShell::Installed) {
         assert(entry.path && XpShell::Server(entry.id) == entry.path);
         XpShell::Format(entry.id, text);

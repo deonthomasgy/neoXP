@@ -56,8 +56,8 @@ def recycling(drive, expected, *, directory=False):
 
 
 def listing(path, occupied, dx=0, dy=0):
-    # The English XP Icons view draws the first item here. Wait until the
-    # pointer has left the row so neither a tooltip nor a cursor can match.
+    # The English XP Tiles and Icons views both draw the first item here.
+    # Move away from the row so neither a tooltip nor a cursor can match.
     with Image.open(path) as image:
         dark = sum(image.crop((41 + dx, 145 + dy, 104 + dx, 201 + dy)).convert('L').histogram()[:230])
     if (occupied and dark < 150) or (not occupied and dark > 30):
@@ -70,8 +70,8 @@ def check_dialog(frame, *titles):
         raise AssertionError('Missing or incorrect XP confirmation dialog')
 
 
-def check_folder(frame, name):
-    foreground(frame, 'CabinetWClass', name)
+def check_folder(frame, name, *, menus=0):
+    foreground(frame, 'CabinetWClass', name, menus=menus)
     if visible(frame, '#32770') or visible(frame, 'ExploreWClass'):
         raise AssertionError('The folder left another window open')
 
@@ -83,8 +83,9 @@ def rename_cycle(host, machine, src):
     other_data = b'occupied fixture'
     other.write_bytes(other_data)
 
-    def edit(name, *, cancel=False, collision=False):
-        steps = ['2.4:click=34,343', '2.9:key=71', '3.3:tops=2', f'3.6:type={name}',
+    def edit(current, name, *, cancel=False, collision=False):
+        steps = ['2.1:click=520,340', f'2.4:type={current.stem}', '2.9:key=71',
+                 '3.3:tops=2', f'3.6:type={name}',
                  '4.1:key=1b' if cancel else '4.1:key=0d', '5.4:tops=2']
         if collision:
             steps += ['5.8:key=0d', '6.4:key=1b', '7.5:tops=2', '8:menu=quit']
@@ -101,17 +102,17 @@ def rename_cycle(host, machine, src):
             raise AssertionError('Unexpected rename operation on commit or Escape')
         contents(other, other_data)
 
-    edit('Renamed')
+    edit(src, 'Renamed')
     contents(renamed)
     if src.exists():
         raise AssertionError('Rename retained the old path')
-    edit('Cancelled', cancel=True)
+    edit(renamed, 'Cancelled', cancel=True)
     contents(renamed)
     if src.with_name('Cancelled.txt').exists():
         raise AssertionError('Escape committed a rename')
-    edit('Zed', collision=True)
+    edit(renamed, 'Zed', collision=True)
     contents(renamed)
-    edit('Transfer')
+    edit(renamed, 'Transfer')
     contents(src)
     if renamed.exists():
         raise AssertionError('Rename back retained the intermediate path')
@@ -119,12 +120,43 @@ def rename_cycle(host, machine, src):
     print('PASS XP F2 rename round trip, Escape, name collision and original bytes', flush=True)
 
 
-def drag(host, machine, target, ctrl=False, cancel=False):
+def menu_anchor(frame):
+    # Keyboard context menus open at the centre of the selected icon. XP
+    # flips the menu up or left beside the screen edges. Use this point
+    # for actual mouse drags in both desktop and folder views.
+    menus = visible(frame, '#32768')
+    if len(menus) != 1:
+        raise AssertionError('Expected a single context menu')
+    left, top, right, bottom = menus[0]['frame']
+    x = right if right + (right - left) > 1024 else left
+    y = bottom if bottom + (bottom - top) > 768 else top
+    return x, y
+
+
+def desktop_points(host, machine):
+    names = ('Transfer', 'Receive', 'Recycle')
+    steps = ['2.1:click=520,340']
+    for index, name in enumerate(names):
+        t = 2 + 2 * index
+        steps += [f'{t}.5:type={name}', f'{t}.9:key=5d', f'{t + 1}.6:tops=1',
+                  f'{t + 1}.9:key=1b']
+    _, frames = desktop(host, machine, *steps, '8.3:tops=1', '8.7:menu=quit')
+    foreground(frames[-1])
+    points = {name: menu_anchor(frame) for name, frame in zip(names, frames[:-1], strict=True)}
+    if len(set(points.values())) != len(names):
+        raise AssertionError('Type selection did not identify three distinct icons')
+    return points
+
+
+def drag(host, machine, points, name, ctrl=False, cancel=False):
+    x, y = points['Transfer']
+    tx, ty = points[name]
     steps = ['2.2:keydown=11'] if ctrl else []
-    steps += ['2.4:down=34,343', '2.7:move=55,331', '3:move=52,295', f'3.4:move=35,{target}']
+    steps += [f'2.4:down={x},{y}', f'2.7:move={x+20},{y-10}',
+              f'3:move={(x+tx)//2},{(y+ty)//2}', f'3.4:move={tx},{ty}']
     if cancel:
         steps += ['3.6:key=1b']
-    steps += [f'3.8:up=35,{target}']
+    steps += [f'3.8:up={tx},{ty}']
     if ctrl:
         steps += ['4.1:keyup=11']
     log, frames = desktop(host, machine, *steps, '5.8:tops=1', '6.3:menu=quit')
@@ -133,18 +165,20 @@ def drag(host, machine, target, ctrl=False, cancel=False):
         raise AssertionError('The shell drop did not invoke its copy or move engine')
 
 
-def across_windows(host, machine, into_folder):
+def across_windows(host, machine, points, into_folder):
     # Move My Documents right to expose the source icon. Its active view
     # runs on a different shell thread. Check the listing without F5.
     before, after = machine / 'before.bmp', machine / 'after.bmp'
     if into_folder:
-        drag_steps = ('7:down=34,343', '7.3:move=57,335', '7.7:move=173,336',
+        x, y = points['Transfer']
+        drag_steps = (f'7:down={x},{y}', f'7.3:move={x+20},{y-10}', '7.7:move=173,336',
                       '8.2:move=394,323', '8.5:up=394,323')
     else:
         drag_steps = ('7:down=269,161', '7.3:move=294,172', '7.7:move=232,231',
                       '8.2:move=122,347', '8.5:up=122,347')
     log, (opened, moved, dropped, done) = desktop(host, machine,
-        '2.5:dblclick=34,94', '3.4:wait=CabinetWClass|My Documents', '4:tops=2',
+        '2.1:click=520,340', '2.4:type=My D', '2.8:key=0d',
+        '3.4:wait=CabinetWClass|My Documents', '4:tops=2',
         '4.4:down=436,41', '4.7:move=560,44', '5:move=640,44', '5.3:up=640,44',
         '6.3:tops=2', f'6.7:shot={before}', *drag_steps, '9:move=620,500',
         '10.4:tops=2', f'10.8:shot={after}', '11.2:close=My Documents',
@@ -163,21 +197,110 @@ def across_windows(host, machine, into_folder):
     listing(after, into_folder, left - 27, top - 29)
 
 
+def marquee(host, machine, doc, folder):
+    # Copy the selected file, then start in the blank space below the
+    # first row and drag up over the folder. Compare two private file
+    # offers so an unchanged selection cannot pass as a successful drag.
+    previous, current = machine / 'file.txt', machine / 'folder.txt'
+    log, (opened, selected, copied, done) = desktop(host, machine,
+        '2.1:click=520,340', '2.4:type=My D', '2.8:key=0d',
+        '3.4:wait=CabinetWClass|My Documents', '4.3:type=Transfer',
+        '4.7:keydown=11', '4.9:key=43', '5.1:keyup=11', f'5.7:pbdump={previous}',
+        '5.9:tops=2', '6.2:down=100,219', '6.5:move=91,204', '6.9:move=74,176',
+        '7.3:move=42,151', '7.7:up=42,151', '8.2:move=600,480', '8.6:tops=2',
+        '8.9:keydown=11', '9.1:key=43', '9.3:keyup=11', f'10.1:pbdump={current}',
+        '10.4:tops=2', '10.7:close=My Documents', '11.8:tops=1', '12.3:menu=quit')
+    focus = opened['focus']
+    for frame in (opened, selected, copied):
+        check_folder(frame, 'My Documents')
+        if frame['focus'] != focus:
+            raise AssertionError('Marquee selection moved focus out of the file list')
+    if not re.search(rf'^NEO98 HOST child id={focus} visible=1 .* class=SysListView32\b', log, re.M | re.I):
+        raise AssertionError('My Documents did not focus its visible list view')
+    foreground(done)
+    for dump, expected in ((previous, doc), (current, folder)):
+        if not dump.is_file() or dump.read_text().splitlines() != ['file ' + str(expected)]:
+            raise AssertionError('Marquee selection did not replace the selected file with just the folder')
+    contents(doc)
+    if not folder.is_dir() or any(folder.iterdir()):
+        raise AssertionError('A selection rectangle changed the destination folder')
+    print('PASS XP marquee selection, list focus and exact private file offers', flush=True)
+
+
+def folder_menus(host, machine, doc, target):
+    offer = machine / 'menu-offer.txt'
+    before, after, created = (machine / f'menu-{n}.bmp' for n in ('before', 'after', 'created'))
+    log, frames = desktop(host, machine,
+        '2.1:click=520,340', '2.4:type=My D', '2.8:key=0d',
+        '3.4:wait=CabinetWClass|My Documents', '4.2:type=Transfer',
+        # Apps > Copy on the selected file.
+        '4.7:key=5d', '5.6:tops=2', '5.9:key=28', '6.1:key=28', '6.3:key=28',
+        '6.6:key=0d', '7.4:tops=2', f'7.7:pbdump={offer}',
+        # Shift+F10 > Open on the selected folder.
+        '8.1:type=Receive', '8.5:keydown=10', '8.7:key=79', '8.9:keyup=10',
+        '9.6:tops=2', '9.9:key=28', '10.2:key=0d', '11.9:tops=2', f'12.1:shot={before}',
+        # Apps > Paste on the empty folder background.
+        '12.5:click=510,432', '12.9:key=5d', '13.7:tops=2', '14.1:key=28',
+        '14.3:key=28', '14.5:key=28', '14.7:key=28', '14.9:key=28', '15.2:key=0d',
+        '16.6:tops=2', f'16.8:shot={after}',
+        # Shift+F10 > New > Folder on the background after a paste.
+        '17.2:click=510,432', '17.5:keydown=10', '17.7:key=79', '17.9:keyup=10',
+        '18.6:tops=2', '18.9:key=26', '19.1:key=26', '19.4:key=27', '20.1:tops=2',
+        '20.5:key=0d', '21.6:tops=2', '22.1:key=1b', '22.5:move=610,410',
+        '23:tops=2', f'23.3:shot={created}', '23.6:close=Receive', '24.7:tops=1', '25.2:menu=quit')
+    file_menu, copied, folder_menu, opened, paste, pasted, background, new, editing, saved, done = frames
+    for menu in (file_menu, folder_menu):
+        check_folder(menu, 'My Documents', menus=1)
+    check_folder(copied, 'My Documents')
+    for menu in (paste, background):
+        check_folder(menu, 'Receive', menus=1)
+    check_folder(new, 'Receive', menus=2)
+    for frame in (opened, pasted, editing, saved):
+        check_folder(frame, 'Receive')
+    foreground(done)
+    for call in ('OleSetClipboard', 'OleGetClipboard', 'ClipGetData', 'ClipSetData',
+                 'CopyFileExW', 'CreateDirectoryW'):
+        if call not in log.splitlines():
+            raise AssertionError('Keyboard context menus missed ' + call)
+    if not offer.is_file() or offer.read_text().splitlines() != ['file ' + str(doc)]:
+        raise AssertionError('Copy sent the wrong folder selection to the private pasteboard')
+    contents(doc)
+    contents(target)
+    child = target.parent / 'New Folder'
+    if child.is_symlink() or not child.is_dir() or any(child.iterdir()):
+        raise AssertionError('The New command did not create an empty folder')
+    source, destination = menu_anchor(file_menu), menu_anchor(folder_menu)
+    if source == destination:
+        raise AssertionError('The folder and file context menus used the same item')
+    listing(before, False)
+    listing(after, True)
+    listing(created, True, source[0] - destination[0], source[1] - destination[1])
+    # Return the destination to its empty state for the drag test.
+    target.rename(machine / 'menu-copy')
+    child.rename(machine / 'menu-folder')
+    print('PASS XP Apps and Shift+F10 on selected items and folder background, Copy, Open, Paste and New', flush=True)
+    return source, destination
+
+
 def within_folder(host, machine, doc):
     target = doc.parent / 'Receive' / NAME
     target.parent.mkdir()
     doc.write_bytes(DATA)
+    marquee(host, machine, doc, target.parent)
+    (x, y), (tx, ty) = folder_menus(host, machine, doc, target)
     before, after = machine / 'before.bmp', machine / 'after.bmp'
-    _, (opened, moved, done) = desktop(host, machine, '2.5:dblclick=34,94',
+    _, (opened, moved, done) = desktop(host, machine,
+        '2.1:click=520,340', '2.4:type=My D', '2.8:key=0d',
         '3.4:wait=CabinetWClass|My Documents', '4.3:tops=1', f'4.6:shot={before}',
-        '5:down=142,158', '5.3:move=117,157', '5.7:move=88,159', '6.1:move=65,158',
-        '6.5:up=65,158', '7:move=600,480', '8.5:tops=1', f'8.7:shot={after}',
+        f'5:down={x},{y}', f'5.3:move={x-25},{y-1}',
+        f'5.7:move={(x+tx)//2},{(y+ty)//2}', f'6.1:move={tx},{ty}',
+        f'6.5:up={tx},{ty}', '7:move=600,480', '8.5:tops=1', f'8.7:shot={after}',
         '9.3:close=My Documents', '10.5:tops=1', '11:menu=quit')
     for frame in (opened, moved):
         check_folder(frame, 'My Documents')
     foreground(done)
-    listing(before, True, dx=75)
-    listing(after, False, dx=75)
+    listing(before, True, x - tx, y - ty)
+    listing(after, False, x - tx, y - ty)
     contents(target)
     if doc.exists():
         raise AssertionError('Moving into a child folder left the original behind')
@@ -185,7 +308,8 @@ def within_folder(host, machine, doc):
 
 def permanent_delete(host, machine, src):
     for cancel in (True, False):
-        log, (dialog, done) = desktop(host, machine, '2.5:click=36,343',
+        log, (dialog, done) = desktop(host, machine,
+            '2.1:click=520,340', '2.4:type=Transfer',
             '2.8:keydown=10', '3:key=2e', '3.2:keyup=10', '4.1:tops=2',
             '4.5:key=1b' if cancel else '4.5:key=0d', '6:tops=2', '6.5:menu=quit')
         check_dialog(dialog, 'Confirm File Delete')
@@ -198,9 +322,9 @@ def permanent_delete(host, machine, src):
 
 
 def delete(host, machine, *, cancel=False, undo=False, directory=False):
-    y = 257 if directory else 343
-    steps = [f'2.5:click=36,{y}', '3:key=2e', '4:tops=2', '4.5:key=1b' if cancel else '4.5:key=0d',
-             '6:tops=1']
+    name = 'Receive' if directory else 'Transfer'
+    steps = ['2.1:click=520,340', f'2.4:type={name}', '3:key=2e', '4:tops=2',
+             '4.5:key=1b' if cancel else '4.5:key=0d', '6:tops=1']
     if undo:
         steps += ['6.3:keydown=11', '6.5:key=5a', '6.8:keyup=11', '8.3:tops=1', '9:menu=quit']
     else:
@@ -218,7 +342,8 @@ def delete(host, machine, *, cancel=False, undo=False, directory=False):
 
 def restore(host, machine, collision=False):
     before, after, refresh = (machine / f'{state}.bmp' for state in ('before', 'after', 'refresh'))
-    steps = ['2.5:dblclick=34,177', '3.6:wait=CabinetWClass|Recycle Bin', '4.2:tops=2',
+    steps = ['2.1:click=520,340', '2.4:type=Recycle', '2.8:key=0d',
+             '3.6:wait=CabinetWClass|Recycle Bin', '4.2:tops=2',
              f'4.4:shot={before}', '4.8:rclick=65,158', '5.8:tops=2',
              '6.1:click=93,162', '6.5:move=490,450']
     if collision:
@@ -239,8 +364,12 @@ def restore(host, machine, collision=False):
 
 
 def empty(host, machine, cancel):
-    _, (menu, dialog, done) = desktop(host, machine, '2.5:rclick=34,177', '3.5:tops=1',
-        '4.2:click=76,221', '5.6:tops=2', '6.1:key=1b' if cancel else '6.1:key=0d',
+    # The third enabled item is Empty Recycle Bin. Navigate with the
+    # keyboard because XP opens this menu upwards near the taskbar.
+    _, (menu, dialog, done) = desktop(host, machine,
+        '2.1:click=520,340', '2.4:type=Recycle', '2.8:key=5d', '3.5:tops=1',
+        '3.7:key=28', '3.9:key=28', '4.1:key=28', '4.4:key=0d',
+        '5.6:tops=2', '6.1:key=1b' if cancel else '6.1:key=0d',
         '7.6:tops=2', '8:menu=quit')
     if len(visible(menu, '#32768')) != 1:
         raise AssertionError('Missing Recycle Bin menu')
@@ -272,11 +401,12 @@ def exercise(root, host):
         src, dst = desk / NAME, desk / 'Receive' / NAME
         src.write_bytes(DATA)
         rename_cycle(host, machine, src)
-        drag(host, machine, 257, cancel=True)
+        points = desktop_points(host, machine)
+        drag(host, machine, points, 'Receive', cancel=True)
         contents(src)
         if dst.exists():
             raise AssertionError('Escape committed a drag')
-        drag(host, machine, 257, ctrl=True)
+        drag(host, machine, points, 'Receive', ctrl=True)
         contents(src)
         contents(dst)
         delete(host, machine, directory=True)
@@ -290,7 +420,7 @@ def exercise(root, host):
         recycling(drive, 0)
         print('PASS XP nonempty folder recycle, restored child path and bytes', flush=True)
         dst.rename(machine / 'copied')
-        drag(host, machine, 257)
+        drag(host, machine, points, 'Receive')
         contents(dst)
         if src.exists():
             raise AssertionError('Move left the original on the desktop')
@@ -306,7 +436,8 @@ def exercise(root, host):
         if any((drive / 'RECYCLED').glob('Dc*.txt')):
             raise AssertionError('Undo left a second copy in the Recycle Bin')
         after_undo = machine / 'undo.bmp'
-        _, (opened, closed) = desktop(host, machine, '2.4:dblclick=34,177', '4.3:tops=1',
+        _, (opened, closed) = desktop(host, machine,
+            '2.1:click=520,340', '2.4:type=Recycle', '2.8:key=0d', '4.3:tops=1',
             f'4.6:shot={after_undo}', '5:close=Recycle Bin', '6.4:tops=1', '7:menu=quit')
         check_folder(opened, 'Recycle Bin')
         foreground(closed)
@@ -327,7 +458,7 @@ def exercise(root, host):
         contents(src)
         recycling(drive, 0)
         print('PASS XP INFO2, cold restart, conflicting Restore, cancellation and original path', flush=True)
-        drag(host, machine, 177)
+        drag(host, machine, points, 'Recycle')
         if src.exists():
             raise AssertionError('Recycle Bin drop did not remove the source')
         recycling(drive, 1)
@@ -338,8 +469,10 @@ def exercise(root, host):
         if src.exists() or (drive / 'RECYCLED/INFO2').stat().st_size != 20:
             raise AssertionError('Empty Recycle Bin did not compact its index')
         shot = machine / 'empty.bmp'
-        _, (folder, network, done) = desktop(host, machine, '2.4:dblclick=34,177', '4.3:tops=1',
-            f'4.5:shot={shot}', '5:close=Recycle Bin', '6.5:dblclick=34,16', '8:tops=1',
+        _, (folder, network, done) = desktop(host, machine,
+            '2.1:click=520,340', '2.4:type=Recycle', '2.8:key=0d', '4.3:tops=1',
+            f'4.5:shot={shot}', '5:close=Recycle Bin', '6.1:click=520,340',
+            '6.4:type=My N', '6.8:key=0d', '8:tops=1',
             '8.5:close=My Network Places', '10:tops=1', '10.5:menu=quit')
         check_folder(folder, 'Recycle Bin')
         check_folder(network, 'My Network Places')
@@ -352,11 +485,11 @@ def exercise(root, host):
         print('PASS XP canceled and confirmed Shift+Delete leave the bin empty', flush=True)
         src.write_bytes(DATA)
         doc = user / 'My Documents' / NAME
-        across_windows(host, machine, True)
+        across_windows(host, machine, points, True)
         contents(doc)
         if src.exists():
             raise AssertionError('Drop into open My Documents left its desktop source')
-        across_windows(host, machine, False)
+        across_windows(host, machine, points, False)
         contents(src)
         if doc.exists():
             raise AssertionError('Drop onto the desktop left its My Documents source')

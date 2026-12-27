@@ -13,6 +13,11 @@
             if (int(lv[2]) != -177 || !virtual_memory.Access(a[3],sizeof lv,true) ||
                 !Read(a[3],lv,sizeof lv) || (lv[3] & 3) != 2 || lv[5]) return 0;
         }
+        // Explorer's Tiles view owns the shared, 48-pixel XP image list.
+        // Let DefView resolve its icons and keep them on refresh. Only
+        // the separate thumbnail view owns a disposable image list.
+        if (!activate && FindModule(XpDisplay::controls) != ModuleCapacity &&
+            Send(lv[0],0x108f,0,0) == 4) return 0; // LVM_GETVIEW, LV_VIEW_TILE
         const unsigned mem = Allocate(1024);
         if (!mem) return 0;
         const auto comctl = FindModule("COMCTL32.DLL");

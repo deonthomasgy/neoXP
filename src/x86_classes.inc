@@ -62,6 +62,13 @@ unsigned Application::ClassApi(ApiName name,const unsigned*a) {
   const bool native_proc=(f[2]>=0x71000001&&f[2]<=0x71000004)||f[2]==0x71000020||f[2]==0x71000021||f[2]==0x71000030||f[2]==0x71000031||f[2]==0x71000005||f[2]==0x71000006||f[2]==0x7100000a||(f[2]>=0x71000100&&f[2]<=0x71000112);
   if(f[2]&&!native_proc&&!virtual_memory.Executable(f[2]))return rejected("procedure");
   if(f[5]&&ModuleIndex(f[5])>=ModuleCapacity)return rejected("instance");
+  // USER already owns these built-in controls and their private data.
+  // Do not replace their procedures with the side-by-side wrappers,
+  // which require XP USER32's internal window layout.
+  if(ModuleIndex(f[5])<ModuleCapacity && !strcasecmp(modules[ModuleIndex(f[5])].path,XpDisplay::controls)){
+   for(auto name:{"Static","Button","ScrollBar","ListBox","ComboBox","Edit","ComboLBox"})
+    if(!strcasecmp(klass,name)){last_error=1410;return 0;}
+  }
   f[6]=IconHandle(f[6]);f[7]=IconHandle(f[7]);f[11]=IconHandle(f[11]);
   for(unsigned index=6;index<=7;++index)if(f[index]&&!FindIcon(f[index]))return rejected(index==6?"icon":"cursor");
   if(f[11]&&!FindIcon(f[11]))return rejected("small icon");

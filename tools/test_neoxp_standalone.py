@@ -8,7 +8,7 @@ import tempfile
 
 from host_window_lists import tops, window
 from test_neoxp_apps import ROOT, hive_digests
-from test_neoxp_desktop import clone_xp_desktop, check_wallpaper, run_desktop
+from test_neoxp_desktop import COMCTL_V6, check_wallpaper, clone_xp_desktop, run_desktop
 from test_neoxp_explorer import panel_layout
 from test_neoxp_launch import EXPLORER
 
@@ -33,15 +33,17 @@ def exercise(root, host):
             if any(s in log.lower() for s in ('exception c0000005', 'unimplemented api ',
                     'dll mapped c:\\windows\\system\\', '\\command\\start.exe', '\\windows\\neo98hw.exe')):
                 raise AssertionError('Unexpected compatibility module or guest failure')
-            for name in ('shell32', 'shlwapi', 'comctl32', 'browseui', 'shdocvw', 'msvcrt'):
+            for name in ('shell32', 'shlwapi', 'browseui', 'shdocvw', 'msvcrt'):
                 if f'dll mapped c:\\windows\\system32\\{name}.dll ' not in log.lower():
                     raise AssertionError(f'XP Explorer did not load {name}')
+            if COMCTL_V6.lower() not in log.lower():
+                raise AssertionError('Explorer did not load the XP SP3 version 6 common controls')
             return log
 
         log = run(f'2.5:shot={desk}', '3:click=22,752', '3.2:wait=DV2ControlHost|Start Menu',
                   '4:tops=2', f'4.3:shot={menu}', '5:menu=quit')
         check_wallpaper(desk, drive / 'WINDOWS/Web/Wallpaper/Bliss.bmp')
-        pins, places, _, _ = panel_layout(log, menu)
+        pins, places, programs, _ = panel_layout(log, menu)
         print('PASS XP-only Explorer, XP shell libraries, wallpaper, two columns and 14 Start icons', flush=True)
         for row, klass, title in ((0, 'SciCalc', 'Calculator'), (1, 'Minesweeper', 'Minesweeper'),
                                   (3, 'Notepad', 'Untitled - Notepad')):
@@ -55,10 +57,12 @@ def exercise(root, host):
                 raise AssertionError('The pin did not use the XP shell shortcut handler')
             print(f'PASS standalone Start > {title}', flush=True)
         # The shared Games folder and the user menu merge at the same
-        # MenuSite. Follow the English SP3 menu into its real submenu.
+        # MenuSite. Use the English Games and Minesweeper mnemonics so
+        # merged entries can change the height of either Programs menu.
+        left, top, right, bottom = programs
         log = run('2.5:click=22,752', '3:wait=DV2ControlHost|Start Menu',
-                  '3.8:click=96,678', '4.4:move=201,520', '5.5:move=369,520',
-                  '6:move=373,662', '6.5:tops=2', '6.8:click=373,662',
+                  f'3.8:click={(left+right)//2},{(top+bottom)//2}', '4.9:key=47',
+                  '6:tops=2', '6.5:key=4d',
                   '7.6:wait=Minesweeper|Minesweeper', '8.7:tops=1', '9.5:menu=quit')
         menus, target = tops(log)
         if (sum(w['class'] == 'BaseBar' and w['visible'] for w in menus['windows']) < 2 or
@@ -87,28 +91,27 @@ def exercise(root, host):
         # WINVER uses the service pack's own About resource. This is a
         # separate entry point from the Explorer Help menu.
         log = run('2.5:click=22,752', '3:wait=DV2ControlHost|Start Menu',
-                  f'3.7:click={places[0]+40},{places[1]+9*25+12}', '4.7:wait=#32770|Run',
-                  '5.5:type=winver', '6:key=0d', '7:wait=#32770|About Windows',
-                  '8:tops=2', '9:key=0d', '10:tops=1', '11:menu=quit')
+                  '3.7:key=52', '4.7:wait=#32770|Run', '5.5:type=winver', '6:key=0d',
+                  '7:wait=#32770|About Windows', '8:tops=2', '9:key=0d', '10:tops=1', '11:menu=quit')
         about, closed = tops(log)
         version = window(about, '#32770')
         if (not version or version['title'] != 'About Windows' or version['id'] != about['foreground']
                 or 'title=Version 5.1 (Build 2600' not in log or 'Service Pack 3)' not in log
-                or r'createprocess application="c:\windows\system32\winver.exe"' not in log.lower()
+                or log.lower().count(r'createprocess application="c:\windows\system32\winver.exe"') != 1
                 or window(closed, '#32770') or not (window(closed, 'Shell_TrayWnd') or {}).get('visible')):
             raise AssertionError('XP WINVER did not open and dismiss About Windows')
         print('PASS standalone Run > winver and XP About Windows', flush=True)
         log = run('2.5:click=22,752', '3:wait=DV2ControlHost|Start Menu',
                   f'3.7:click={places[0]+40},{places[1]+4*25+12}',
                   '4.3:wait=CabinetWClass|My Computer', '5.3:tops=1',
-                  '6.2:dblclick=70,149', '7:wait=CabinetWClass|neoXP (C:)',
+                  '6.2:dblclick=73,190', '7:wait=CabinetWClass|neoXP (C:)',
                   '8:tops=1', '9:menu=quit')
         for frame, title in zip(tops(log), ('My Computer','neoXP (C:)'), strict=True):
             if not any(w['visible'] and w['class'] == 'CabinetWClass' and w['title'] == title
                        for w in frame['windows']):
                 raise AssertionError('Missing folder window for ' + title)
         print('PASS standalone My Computer and neoXP (C:)', flush=True)
-        for y, name in ((94,'My Documents'), (257,'My Computer')):
+        for y, name in ((172, 'My Documents'), (15, 'My Computer')):
             log = run(f'2.7:dblclick=34,{y}', f'3.7:wait=CabinetWClass|{name}', '5:tops=1', '6:menu=quit')
             folders = [w['title'] for w in tops(log)[-1]['windows'] if w['visible'] and w['class'] == 'CabinetWClass']
             if folders != [name]:
@@ -118,7 +121,7 @@ def exercise(root, host):
         # the installed XP RunDLL32. Open each from a single shell session.
         changed, restored = machine / 'changed.bmp', machine / 'restored.bmp'
         autumn = drive / 'WINDOWS/Web/Wallpaper/Autumn.jpg'
-        log = run('2.8:rclick=34,257', '3.6:click=78,370', '4.3:wait=#32770|System Properties',
+        log = run('2.8:rclick=34,15', '3.4:key=26', '3.6:key=0d', '4.3:wait=#32770|System Properties',
                   '5:tops=2', '5.5:click=174,45@#32770|System Properties', '6.5:tops=2', '7:key=1b',
                   '8:rclick=420,200', '8.6:key=26', '8.8:key=0d', '9.8:wait=#32770|Display Properties',
                   '10.8:tops=2', '11:click=93,45@#32770|Display Properties', '12.4:tops=2',

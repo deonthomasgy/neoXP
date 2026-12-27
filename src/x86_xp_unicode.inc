@@ -151,22 +151,27 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         break;
     }
     API_CASE("FindFirstFileW")
+    API_CASE("FindFirstFileExW")
     API_CASE("FindNextFileW") {
-        const bool first = API_IS(name, "FindFirstFileW");
+        const bool first = !API_IS(name,"FindNextFileW"), extended = API_IS(name,"FindFirstFileExW");
         if (first && !narrow(a[0], false, ~0u, true)) {
             result = ~0u;
             last_error = 1113;
             return true;
         }
-        const unsigned dest = a[1];
-        a[1] = scratch.Make(320);
-        if (!dest || dest > ~0u - 592 || !a[1]) return false;
-        result = Api(first ? "FindFirstFileA" : "FindNextFileA", a);
+        const unsigned at = extended ? 2 : 1, dest = a[at];
+        const unsigned out = a[at] = scratch.Make(320);
+        if (!dest || !virtual_memory.Access(dest,592,true) || !out) {
+            result = first ? ~0u : 0;
+            last_error = out ? 87 : 8;
+            return true;
+        }
+        result = extended ? FileApi("FindFirstFileExA",a) : Api(first ? "FindFirstFileA" : "FindNextFileA",a);
         if (first ? result == ~0u : result == 0) return true;
         // WIN32_FIND_DATA starts with the same 44 bytes in both layouts.
         unsigned fields[11];
-        return Read(a[1], fields, sizeof fields) && Store(dest, fields, sizeof fields) &&
-               widen(dest + 44, a[1] + 44, 260) && widen(dest + 564, a[1] + 304, 14);
+        return Read(out, fields, sizeof fields) && Store(dest, fields, sizeof fields) &&
+               widen(dest + 44, out + 44, 260) && widen(dest + 564, out + 304, 14);
     }
     API_CASE("GetFileAttributesExW")
     API_CASE("SetFileAttributesW")

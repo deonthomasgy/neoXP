@@ -12,7 +12,7 @@ import time
 
 from host_window_lists import tops, window
 from test_neoxp_apps import ROOT, NOTEPAD, hive_digests
-from test_neoxp_desktop import clone_xp_desktop
+from test_neoxp_desktop import CONTROL_ASSEMBLY, COMCTL_V6, clone_xp_desktop, open_desktop_item, run_desktop
 
 CALC = r'C:\WINDOWS\system32\calc.exe'
 EXPLORER = r'C:\WINDOWS\explorer.exe'
@@ -48,7 +48,7 @@ def finder(host, machine, *, missing=False):
     if ini.resolve() != ini:
         raise ValueError('Unexpected SYSTEM.INI link')
     ini.write_bytes(b'[boot]\r\nshell=notepad.exe\r\n')
-    steps = ['0:wait=Shell_TrayWnd', '2.5:dblclick=34,257', '3:wait=CabinetWClass|My Computer',
+    steps = ['0:wait=Shell_TrayWnd', '2.5:dblclick=34,15', '3:wait=CabinetWClass|My Computer',
              '4.5:tops=1', '5:click=263,71', '5.8:click=289,135', '6.3:wait=#32770|About Windows',
              '7:tops=2', '8:key=1b', '9:tops=1', '10:menu=quit']
     env['NEO98_HOST_INPUT'] = ';'.join(steps)
@@ -68,6 +68,8 @@ def finder(host, machine, *, missing=False):
     found = [s for s in invalid if s.lower() in log.lower()]
     if result.returncode or missing or found:
         raise AssertionError(f'XP launch exited {result.returncode}, missing {missing}, unexpected {found}')
+    if COMCTL_V6.lower() not in log.lower():
+        raise AssertionError('The installed XP SP3 common controls did not load')
     sound = machine / 'C/WINDOWS/Media/Windows XP Startup.wav'
     if not re.search(r'SOUND session name=SystemStart file=C:\\WINDOWS\\Media\\Windows XP Startup\.wav '
                      rf'bytes={sound.stat().st_size} wait=0 result=0', log, re.I):
@@ -83,6 +85,32 @@ def finder(host, machine, *, missing=False):
     if window(frames[-1], '#32770') or (legacy / 'C.registry').stat().st_size:
         raise AssertionError('About Windows did not close or a legacy registry was modified')
     print('PASS regular app, XP startup sound, My Computer > Help > About Windows and Escape', flush=True)
+
+
+def missing_controls(host, machine):
+    # Keep an incomplete installation on XP's own older controls and raster
+    # fonts. Only move the optional files in this test's APFS clone.
+    windows = machine / 'C/WINDOWS'
+    controls = windows / 'WinSxS' / CONTROL_ASSEMBLY / 'comctl32.dll'
+    files = [controls] + [windows / 'Fonts' / name for name in
+                          ('tahoma.ttf', 'tahomabd.ttf', 'trebucbd.ttf', 'framd.ttf')]
+    for path in files:
+        if path.resolve() != path or not path.is_file():
+            raise ValueError('Expected a complete local SP3 installation on the test clone')
+        path.rename(machine / path.name)
+    steps = ['0:wait=Shell_TrayWnd', *open_desktop_item(2.3, 'My Computer'), '5:tops=1',
+             '5.4:click=263,71', '6.2:click=289,135', '7:wait=#32770|About Windows',
+             '8:tops=2', '8.3:key=1b', '9.2:tops=1', '10:menu=quit']
+    log = run_desktop(host, machine, steps, ('--desktop', '1024x768', '--exe', EXPLORER))
+    expected = (r'DLL mapped C:\WINDOWS\system32\comctl32.dll ', 'Version 5.1 (Build 2600', 'Service Pack 3)')
+    forbidden = (COMCTL_V6, 'DLL mapped C:\\WINDOWS\\SYSTEM\\', 'Windows Me', 'Windows 98')
+    if any(x.lower() not in log.lower() for x in expected) or any(x.lower() in log.lower() for x in forbidden):
+        raise AssertionError('Missing optional files changed shell identity or control provider')
+    for frame, title in zip(tops(log), ('My Computer', 'About Windows', 'My Computer'), strict=True):
+        if not any(w['visible'] and w['id'] == frame['foreground'] and w['title'] == title
+                   for w in frame['windows']):
+            raise AssertionError('Expected focus on ' + title)
+    print('PASS XP System32 controls and raster fonts when the SP3 assembly and Luna fonts are absent', flush=True)
 
 
 def pair(host, machine, first, second, *, regular_app=False):
@@ -190,6 +218,7 @@ def exercise(root, host):
         pair(host, machine, 'Notepad', 'Shell_TrayWnd')
         pair(host, machine, 'Notepad', 'Shell_TrayWnd', regular_app=True)
         theme_sounds(host, machine)
+        missing_controls(host, machine)
         if before != hive_digests(machine / 'C') or (machine / 'Runtime').exists():
             raise AssertionError('Standalone profile changed its NT hives or added a runtime layer')
 

@@ -23,6 +23,27 @@ namespace X86
 {
 // Shared DLL data can retain system brushes after their caller exits.
 unsigned Application::system_brushes[32] = {};
+// Both versions of the XP list view draw their own focus and selection.
+// Only the unselected desktop caption needs transparent text and a shadow.
+// The v6 Unicode call requests ETO_OPAQUE even for a transparent label.
+template<class Draw>
+static bool DrawShellText(unsigned dc,unsigned length,unsigned options,Draw draw)
+{
+    if (!length || !XpLuna::enabled) return draw(0u,options);
+    const bool desktop = Gdi::GetBkColor(dc)==Gdi::RGB(0,78,152) && XpLuna::DesktopLabel(dc);
+    if (!desktop && !XpLuna::Tasks(dc)) return draw(0u,options);
+    const auto mode=Gdi::SetBkMode(dc,Gdi::TRANSPARENT);
+    const auto colour=Gdi::SetTextColor(dc,desktop ? 0x111111 : 0xffffff);
+    if (desktop) {
+        options &= ~Gdi::ETO_OPAQUE;
+        draw(1u,options);
+        Gdi::SetTextColor(dc,0xffffff);
+    }
+    const bool drawn=draw(0u,options);
+    Gdi::SetBkMode(dc,mode);
+    Gdi::SetTextColor(dc,colour);
+    return drawn;
+}
 #include "x86_gdi_wide_text.inc"
 // Private per-DC defaults represent the process's public stock objects.
 // Returning the private allocation breaks GetCurrentObject/SelectObject
@@ -761,22 +782,11 @@ unsigned Application::GdiApi(ApiName name, const unsigned *a)
         unsigned physical_font = 0;
         const unsigned old_font = SelectMappedTextFont(a[0],physical_font);
         if (!old_font) return 0;
-        // Unselected desktop captions are drawn by the shell's list view.
-        // Keep its selection, keyboard focus and edit label fully native.
-        const bool desktop = length && !tasks && XpLuna::DesktopLabel(a[0]) &&
-                             Gdi::GetBkColor(a[0]) == Gdi::RGB(0,78,152);
-        const bool styled = (desktop || tasks) && length;
-        const auto old_mode = styled ? Gdi::SetBkMode(a[0],Gdi::TRANSPARENT) : 0;
-        const auto old_color = styled ? Gdi::SetTextColor(a[0],desktop ? 0x111111 : 0xffffff) : 0;
-        if (desktop) {
-            Gdi::ExtTextOutA(a[0],int(a[1]+1),int(a[2]+1),0,nullptr,data,length,
-                             extended && a[7] ? advances : nullptr);
-            Gdi::SetTextColor(a[0],0xffffff);
-        }
-        drawn = Gdi::ExtTextOutA(a[0], int(a[1]), int(a[2]), extended ? a[3] : 0,
-                                 extended && a[4] ? &rect : nullptr, data, length,
-                                 extended && a[7] ? advances : nullptr);
-        if (styled) { Gdi::SetBkMode(a[0],old_mode); Gdi::SetTextColor(a[0],old_color); }
+        drawn=DrawShellText(a[0],length,extended ? a[3] : 0,[&](unsigned offset,unsigned flags) {
+            return Gdi::ExtTextOutA(a[0],int(a[1]+offset),int(a[2]+offset),flags,
+                                    extended && a[4] ? &rect : nullptr,data,length,
+                                    extended && a[7] ? advances : nullptr);
+        });
         if (physical_font)
         {
             Gdi::SelectObject(a[0],old_font);

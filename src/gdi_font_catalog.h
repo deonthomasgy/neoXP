@@ -34,8 +34,9 @@ const Face *At(unsigned index);
 // Every RT_FONT resource of an NE font file. Answers the number of faces added.
 unsigned InstallFontFile(const char *file, const unsigned char *bytes, unsigned size);
 // One FNT image. `copy` false keeps a reference to data that lives as long as
-// the process (the built-in resources).
-bool InstallFnt(const char *file, const unsigned char *fnt, unsigned size, bool copy);
+// the process (the built-in resources). A strike rasterized from TrueType
+// also supplies the requested em size in pixels.
+bool InstallFnt(const char *file, const unsigned char *fnt, unsigned size, bool copy, unsigned ppem = 0);
 // A TrueType file of the installation through the font driver. Answers the
 // number of faces added (0 or 1).
 unsigned InstallTrueType(const char *file);

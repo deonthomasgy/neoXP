@@ -6,8 +6,11 @@
 #endif
 #include "win98_localized_bytes.h"
 #include "x86_app.h"
+#include "xp_display.h"
+#include <initializer_list>
 #include "win98_broadcast.h"
 #include <string.h>
+#include <strings.h>
 namespace X86
 {
 unsigned Application::WindowApi(ApiName name, const unsigned *a)

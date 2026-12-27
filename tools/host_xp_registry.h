@@ -219,6 +219,92 @@ inline bool DisplayPages(const Hive &hive, View classes)
     return matches(hive.value(path,"",1),XpDisplay::extension);
 }
 
+// BROWSEUI builds the View page from these installed descriptors. Project
+// only XP Explorer's per-user preferences. Never let a descriptor redirect
+// a write to a different key, an arbitrary value name or a machine policy.
+template<class Field>
+inline void FolderOptions(const Hive &hive, View explorer, XpNt::Profile &profile, Field field)
+{
+    const auto folder = hive.child(hive.child(explorer,"Advanced"),"Folder");
+    if (!folder.n) return;
+    constexpr char advanced[] = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
+    constexpr char cabinet[] = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState";
+    constexpr char icons[] = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideMyComputerIcons";
+    struct Descriptor { const char *key, *value, *path; };
+    const Descriptor options[] = {
+        {"ClassicViewState","ClassicViewState",advanced},
+        {"ControlPanelInMyComputer","{21EC2020-3AEA-1069-A2DD-08002B30309D}",icons},
+        {"DesktopProcess","SeparateProcess",advanced},
+        {"DisableThumbCache","DisableThumbnailCache",advanced},
+        {"FolderSizeTip","FolderContentsInfoTip",advanced},
+        {"FriendlyTree","FriendlyTree",advanced},
+        {"Hidden",nullptr,nullptr},
+        {"HideFileExt","HideFileExt",advanced},
+        {"NetCrawler","NoNetCrawling",advanced},
+        {"PersistBrowsers","PersistBrowsers",advanced},
+        {"ShowCompColor","ShowCompColor",advanced},
+        {"ShowFullPath","FullPath",cabinet},
+        {"ShowFullPathAddress","FullPathAddress",cabinet},
+        {"ShowInfoTip","ShowInfoTip",advanced},
+        {"SuperHidden","ShowSuperHidden",advanced},
+        {"WebViewBarricade","WebViewBarricade",advanced},
+    };
+    auto project = [&](View key, const char *subkey, const char *target, const char *value, bool radio=false) {
+        if (!key.n) return false;
+        char path[160];
+        std::snprintf(path,sizeof path,"%s\\Folder%s%s",advanced,*subkey ? "\\" : "",subkey);
+        const unsigned start = profile.shell_count;
+        auto text = [&](const char *name, const char *expected) {
+            const unsigned before = profile.shell_count;
+            field(key,path,name,expected);
+            return profile.shell_count != before;
+        };
+        auto resource = [&](const char *name) {
+            if (!text(name,nullptr)) return false;
+            const char *src = profile.shell[profile.shell_count-1].text;
+            constexpr char prefix[] = "@shell32.dll,-";
+            if (strncasecmp(src,prefix,sizeof prefix-1)) return false;
+            const char *id = src + sizeof prefix-1;
+            const auto digits = std::strspn(id,"0123456789");
+            if (!digits || digits>5 || id[digits]) return false;
+            // Resource-only loads do not search the XP system directory.
+            // Keep the installed resource ID and qualify this one DLL.
+            char local[64] = "@C:\\WINDOWS\\system32\\";
+            std::strcat(local,src+1);
+            std::strcpy(profile.shell[profile.shell_count-1].text,local);
+            return true;
+        };
+        auto number = [&](const char *name) {
+            const auto data = hive.value(key,name,4);
+            if (data.n!=4 || profile.shell_count >= sizeof profile.shell / sizeof *profile.shell ||
+                (!std::strcmp(name,"HKeyRoot") ? data.dword(0)!=0x80000001 : data.dword(0)>2)) return false;
+            auto &entry = profile.shell[profile.shell_count++];
+            std::strcpy(entry.path,path);
+            entry.name = name;
+            entry.type = 4;
+            std::memcpy(entry.text,data.p,4);
+            return true;
+        };
+        bool valid = text("Type",target ? (radio ? "radio" : "checkbox") : "group") && resource("Text");
+        if (valid && target) {
+            valid = text("RegPath",target) && text("ValueName",value) && number("HKeyRoot") &&
+                    number("DefaultValue") && number("CheckedValue") && (radio || number("UncheckedValue"));
+            if (valid && !std::strcmp(subkey,"SuperHidden")) valid = resource("WarningIfNotDefault");
+        } else if (valid) {
+            valid = text("Bitmap","C:\\WINDOWS\\system32\\shell32.dll,4");
+        }
+        if (!valid) profile.shell_count = start; // Skip incomplete descriptors as a unit.
+        return valid;
+    };
+    if (!project(folder,"",nullptr,nullptr)) return;
+    for (const auto &option : options) {
+        const auto key = hive.child(folder,option.key);
+        if (!project(key,option.key,option.path,option.value) || option.path) continue;
+        project(hive.child(key,"NOHIDDEN"),"Hidden\\NOHIDDEN",advanced,"Hidden",true);
+        project(hive.child(key,"SHOWALL"),"Hidden\\SHOWALL",advanced,"Hidden",true);
+    }
+}
+
 // Restrict shell defaults to file associations, desktop namespace
 // identifiers and their display metadata. Never copy arbitrary open
 // commands, extension servers or executable paths from the hive.
@@ -475,6 +561,7 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging
         for (const char *name : {"Attributes","CallForAttributes","WantsForParsing"})
             field(hive.child(cls,"ShellFolder"),path,name);
     }
+    FolderOptions(hive,explorer,profile,field);
 }
 
 inline bool Software(const Bytes &data, XpNt::Profile &profile, bool imaging = false)

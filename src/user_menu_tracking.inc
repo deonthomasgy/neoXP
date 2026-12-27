@@ -584,7 +584,16 @@ void PopupWindowDestroyed(HWND h){auto*s=PopupSession();if(!s||!s->current||s->c
 void ResetPopupMenus(){menu_context=nullptr;menu_send=nullptr;menu_loop=nullptr;menu_thread=nullptr;menu_owner_context=nullptr;menu_measure=nullptr;menu_draw=nullptr;menu_owner_environment.uniform_height=0;for(auto&v:popup_views)if(v.used){unsigned h=v.popup.window;ReleasePopupPixels(v);v.used=false;User::DestroyWindow(h);}for(auto&s:popup_sessions){ClearPopupInput(&s);s={};}popup_depth=0;}
 bool PopupInputMessage(const Message&m){if(BarModeActive())return BarInputMessage(m);auto*v=PopupTop();auto*s=PopupSession();if(!v||!s)return false;
  if(m.message==0x100||m.message==0x104){s->input_mode=1;if(s->flags&8){if(m.wparam!=0x70)return true;}auto*menu=FindMenu(v->popup.menu);if(!menu)return true;
-  switch(m.wparam){case 0x26:case 0x28:popup_environment.CloseSubmenus(*s,v->popup);popup_environment.Select(v->popup,MG::Next(*menu,v->popup.selected,m.wparam==0x26?-1:1,0));return true;
+  switch(m.wparam){
+   case 0x23:case 0x24:case 0x26:case 0x28:{
+    // Home and End start at the same unselected position as opening a
+    // popup, so the normal navigation rules skip separators at either end.
+    const int from=(m.wparam==0x23||m.wparam==0x24)?-1:v->popup.selected;
+    const int direction=(m.wparam==0x23||m.wparam==0x26)?-1:1;
+    popup_environment.CloseSubmenus(*s,v->popup);
+    popup_environment.Select(v->popup,MG::Next(*menu,from,direction,0));
+    return true;
+   }
    case 0xd:ActivatePopupItem(*v,true);return true;case 0x12:case 0x79:MT::Close(popup_environment,*s,0,0,0);return true;
    // In a popup of the bar, ESC on the first level goes back to the bar item,
    // LEFT there and RIGHT on an item without a popup move to the next bar

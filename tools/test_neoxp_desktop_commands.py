@@ -52,7 +52,7 @@ def after_about(host, machine):
     sample = machine / 'sample.txt'
     sample.write_text('Private desktop fixture', encoding='utf-8')
     log, frames = desktop(host, machine,
-        '2.5:dblclick=34,257', '3:wait=CabinetWClass|My Computer', '4:tops=1',
+        '2.5:dblclick=34,15', '3:wait=CabinetWClass|My Computer', '4:tops=1',
         '4.5:click=263,71', '5.1:click=289,135', '5.7:wait=#32770|About Windows',
         '6.3:tops=1', '6.7:button=OK', '7.4:tops=1', '7.8:close=My Computer',
         '8.5:tops=1', f'8.8:pbtext={sample}', '9.5:rclick=420,200', '10.2:tops=1',
@@ -85,7 +85,7 @@ def move_icon(host, machine, resolution):
     # Separate move packets put COMCTL32 in its normal LVN_BEGINDRAG path.
     # A subsequent Escape has to release capture without moving the icon.
     _, frames = desktop(host, machine,
-        '2.4:down=34,257', '2.7:move=58,268', '3:move=177,310', '3.3:move=268,338',
+        '2.4:down=34,15', '2.7:move=58,26', '3:move=177,310', '3.3:move=268,338',
         '3.7:up=268,338', '4.4:tops=1', '4.7:down=268,338', '5:move=294,355',
         '5.3:move=520,428', '5.6:key=1b', '5.9:up=520,428', '6.4:tops=1',
         '7:dblclick=268,338', '7.5:wait=CabinetWClass|My Computer', '8.3:tops=1',
@@ -139,14 +139,14 @@ def new_folder(host, machine):
 
 def icon_menus(host, machine):
     log, frames = desktop(host, machine,
-        '2.4:click=34,257', '2.9:key=5d', '3.5:tops=1', '3.9:key=1b', '4.5:tops=1',
+        '2.4:click=34,15', '2.9:key=5d', '3.5:tops=1', '3.9:key=1b', '4.5:tops=1',
         '4.9:keydown=10', '5:key=79', '5.1:keyup=10', '5.7:tops=1', '6.1:key=1b',
         '6.9:keydown=12', '7:key=0d', '7.1:keyup=12', '8.6:tops=1', '9:key=1b',
-        '9.8:tops=1', '10.3:rclick=34,94', '11:tops=1', '11.4:key=26', '11.8:key=0d',
-        '13.5:tops=1', '14:key=1b', '14.8:tops=1', '15.3:rclick=34,175', '16:tops=1',
+        '9.8:tops=1', '10.3:rclick=34,175', '11:tops=1', '11.4:key=26', '11.8:key=0d',
+        '13.5:tops=1', '14:key=1b', '14.8:tops=1', '15.3:rclick=975,668', '16:tops=1',
         '16.4:key=26', '16.8:key=0d', '18.4:tops=1', '19:key=1b', '19.8:tops=1',
-        '20.3:rclick=34,15', '20.9:tops=1', '21.3:key=1b', '22:tops=1',
-        '22.5:rclick=34,94', '23.2:click=79,105', '24.8:tops=1', '25.3:close=My Documents',
+        '20.3:rclick=34,94', '20.9:tops=1', '21.3:key=1b', '22:tops=1',
+        '22.5:rclick=34,175', '23.2:click=79,186', '24.8:tops=1', '25.3:close=My Documents',
         '26.2:tops=1', '26.6:menu=quit')
     for index in (0, 2, 5, 8, 11):
         foreground(frames[index], menus=1)

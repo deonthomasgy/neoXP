@@ -181,9 +181,9 @@ unsigned InstallFontFile(const char *file, const unsigned char *bytes, unsigned 
     }
     return added;
 }
-bool InstallFnt(const char *file, const unsigned char *fnt, unsigned size, bool copy)
+bool InstallFnt(const char *file, const unsigned char *fnt, unsigned size, bool copy, unsigned ppem)
 {
-    return Add(file, fnt, size, copy, Raster, 0);
+    return Add(file, fnt, size, copy, Raster, ppem);
 }
 unsigned InstallTrueType(const char *file)
 {
@@ -288,8 +288,12 @@ const Face *Match(const char *requested, int height, unsigned weight, bool itali
                 int d = size > target ? 600 + 150 * (size - target) : 150 * (target - size);
                 if (factor > 1)
                     d += 50 + 20 * int(factor);
-                if (!best || d < best_size || (d == best_size && cell < best_cell) ||
-                    (d == best_size && cell == best_cell && w < best_weight))
+                // At the same TrueType em, hinted regular and bold faces
+                // may have different internal leading. A negative lfHeight
+                // requests that em, so choose the requested weight first.
+                const bool same_size = cell == best_cell ||
+                    (height < 0 && f.ppem && best && f.ppem == best->ppem);
+                if (!best || d < best_size || (d == best_size && (same_size ? w < best_weight : cell < best_cell)))
                     best = &f, best_size = d, best_weight = w, best_cell = cell, best_scale = factor;
             }
         }

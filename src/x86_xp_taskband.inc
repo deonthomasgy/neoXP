@@ -6,15 +6,6 @@
     API_CASE("XPStartNotify") {
         char host[64] = {};
         User::GetClassName(a[0], host, sizeof host);
-        if (XpRuntime::standalone && !strcmp(host,"SHELLDLL_DefView") &&
-            (XpLuna::Class(User::Parent(a[0]),"CabinetWClass") ||
-             XpLuna::Class(User::Parent(a[0]),"ExploreWClass"))) {
-            unsigned header[3]{};
-            if (a[3] && virtual_memory.Access(a[3],sizeof header,false) && Read(a[3],header,sizeof header) &&
-                (int(header[2])==-109 || int(header[2])==-111) && User::Parent(header[0])==a[0] &&
-                XpLuna::Class(header[0],"SysListView32")) return XpExplorerApi("XPDesktopDrag",a);
-            if (XpLuna::Class(User::Parent(a[0]),"CabinetWClass")) return XpExplorerApi("XpFolderNotify",a);
-        }
         auto unsupported = [&]() {
             // Keep an unavailable namespace command out of the partial XP
             // shell-extension path. Other desktop operations stay live.
@@ -26,26 +17,30 @@
             if (text) Free(text);
             return 1u;
         };
-        if (XpRuntime::standalone && !strcmp(host,"SHELLDLL_DefView") &&
-            XpLuna::Class(User::Parent(a[0]),"Progman")) {
+        if (XpRuntime::standalone && !strcmp(host,"SHELLDLL_DefView")) {
+            const unsigned frame = User::Parent(a[0]);
+            const bool desktop = XpLuna::Class(frame,"Progman");
+            const bool cabinet = XpLuna::Class(frame,"CabinetWClass");
+            if (!desktop && !cabinet && !XpLuna::Class(frame,"ExploreWClass")) return 0;
             unsigned notify[4] = {};
             auto read = [&](unsigned p, void *out, unsigned size) {
                 return virtual_memory.Access(p,size,false) && Read(p,out,size);
             };
             if (!a[3] || !read(a[3],notify,12) || User::Parent(notify[0]) != a[0] ||
                 !XpLuna::Class(notify[0],"SysListView32")) return 0;
-            // Both NM_DBLCLK and NM_RETURN precede LVN_ITEMACTIVATE.
-            // Resolve its actual item once, regardless of the input method.
             const int code = int(notify[2]);
             if (code == -109 || code == -111) // LVN_BEGINDRAG or LVN_BEGINRDRAG
                 return XpExplorerApi("XPDesktopDrag",a);
             if (code == -155) { // LVN_KEYDOWN
                 unsigned short key = 0;
                 if (!read(a[3]+12,&key,sizeof key) || key != 0x5d) return 0;
-                // VK_APPS uses the same keyboard anchor as Shift+F10.
-                User::PostMessage(notify[0],0x7b,notify[0],~0u);
-                return 1;
+                // Route VK_APPS through the same keyboard WM_CONTEXTMENU as
+                // Shift+F10. DefView chooses the selection or the background.
+                return User::PostMessage(notify[0],0x7b,notify[0],~0u);
             }
+            if (!desktop) return cabinet ? XpExplorerApi("XpFolderNotify",a) : 0;
+            // Both NM_DBLCLK and NM_RETURN precede LVN_ITEMACTIVATE.
+            // Resolve its actual item once, regardless of the input method.
             if (code == -3 || code == -4) return 1;
             if (code != -114 || !read(a[3]+12,notify+3,4) || notify[3] == ~0u) return 0;
             unsigned item[16] = {4,notify[3]}; // LVIF_PARAM

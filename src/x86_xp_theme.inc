@@ -29,6 +29,12 @@
         return path[0] ? 0 : 0x80070002;
     }
     API_CASE("IsAppThemed") return XpLuna::enabled;
+    API_CASE("EnableThemeDialogTexture") {
+        // Property pages draw the standard dialog background. Let
+        // COMCTL fall back when the requested Tab texture is unavailable.
+        if (!User::IsWindow(a[0])) return 0x80070578u;
+        return a[1]&2 ? 0x80004001u : 0;
+    }
     API_CASE("OpenThemeData") {
         constexpr char16_t start[] = u"StartPanel";
         char16_t cls[sizeof start/2];

@@ -31,6 +31,9 @@
 #include "host_settings.h"
 #include "host_xp.h"
 #include "host_xp_luna.h"
+#ifdef __APPLE__
+#include "host_xp_fonts.h"
+#endif
 #include "host_setup.h"
 #include "host_single.h"
 #include "host_game_machine.h"
@@ -2010,6 +2013,9 @@ int main(int real_argc, char **real_argv)
                 fprintf(stderr, "neoXP: standalone applications require a single XP drive\n");
                 return 11;
             }
+#ifdef __APPLE__
+            XpLuna::install_fonts = HostXpFonts::Install;
+#endif
             for (const char *dll : {"SHELL32.DLL","SHLWAPI.DLL","MSVCRT.DLL","COMCTL32.DLL","COMDLG32.DLL"})
                 native_modules.push_back(dll);
         }

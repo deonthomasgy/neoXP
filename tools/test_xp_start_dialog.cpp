@@ -17,6 +17,21 @@ int main()
         assert(dialog.items[dialog.count-1].id == CloseButton);
         assert(dialog.items[help ? 2 : 5].id == List);
     }
+    {
+        DialogResource::Template pane;
+        const auto data = DialogTemplate(false,true);
+        assert(pane.Parse(data.data(),data.size()));
+        assert((pane.style & 0xd0000400u) == 0x50000400u && pane.extended == 0x10000);
+        assert(!strcmp(pane.title,"Search") && pane.count == 9);
+        const unsigned ids[] = {QueryLabel, Query, DirectoryLabel, Directory, SearchButton,
+                                OpenButton, Status, List, Subfolders};
+        for (unsigned i=0; i<pane.count; ++i) {
+            const auto &item=pane.items[i];
+            assert(item.id==ids[i] && item.x>=0 && item.y>=0);
+            assert(item.x+item.width<=pane.width && item.y+item.height<=pane.height);
+        }
+        assert(!strcmp(pane.items[3].title,"C:\\"));
+    }
     Topic topic;
     const char lesson[] =
         "<P CLASS=\"body_header\"> Topic </P>\n<P CLASS=\"body_text\">First&nbsp;line"
@@ -54,6 +69,9 @@ int main()
     assert(!query.Begin(files,"C:\\","..\\*.txt"));
     assert(!query.Begin(files,"D:\\","*.txt"));
     assert(!query.Begin(files,"\\\\server\\folder","*"));
+    assert(query.Begin(files,"C:\\Fixture","*.txt",false));
+    while (query.depth) query.Next(store,[](const char *) { return true; });
+    assert(!query.matches && !query.truncated);
     for (const char *filter : {"*.txt","test nam","TE?? name.txt"}) {
         assert(query.Begin(files,"C:\\Fixture",filter));
         std::vector<std::string> results;

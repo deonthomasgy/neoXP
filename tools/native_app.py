@@ -288,6 +288,7 @@ def host_menu_objects(flags, cache, host_media=False):
                                        if host_media else [])],
                               [*flags, '-fobjc-arc'], neo98.tool_environment(), cache)
     frameworks = ['-framework', 'WebKit', '-framework', 'ImageIO', '-framework', 'AppKit', '-framework', 'QuartzCore', '-framework', 'UniformTypeIdentifiers', '-framework', 'CoreWLAN', '-framework', 'CoreLocation', '-framework', 'IOKit', '-framework', 'AVFoundation', '-framework', 'CoreMedia', '-framework', 'CoreVideo']
+    frameworks += ['-framework', 'CoreGraphics', '-framework', 'CoreText']
     if host_media:
         frameworks += ['-framework', 'ScreenCaptureKit']
     return objects, frameworks

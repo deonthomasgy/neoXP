@@ -26,15 +26,66 @@
         if (context) Free(context);
         return 0;
     }
+    API_CASE("XPLayoutSearchPane") {
+        const unsigned host=a[0];
+        Gdi::RECT rect{};
+        if (!XpSearchBand::Bar(host) || !User::GetClientRect(host,&rect) ||
+            rect.right<64 || rect.bottom<2) return 0;
+        auto pane=XpSearchBand::Pane(host);
+        if (!pane) {
+            const auto proc=XpExplorerImport("NEOXP.EXPLORER","XPSearchPane",0);
+            if (!proc) return 0;
+            const auto data=XpStart::DialogTemplate(false,true);
+            pane=CreateDialogTemplate(data.data(),unsigned(data.size()),host,proc,0,false);
+            if (!pane) return 0;
+        }
+        User::MoveWindow(pane,0,0,rect.right,rect.bottom);
+        const auto *dialog=FindDialog(pane);
+        if (!dialog) return 0;
+        const int unit=int(dialog->yunit);
+        const int pad=(unit+1)/2, full=rect.right-2*pad, half=(full-pad)/2;
+        const int edit=unit+8, button=unit+11;
+        int y=pad;
+        auto row=[&](unsigned id,int height){
+            User::MoveWindow(User::GetDlgItem(pane,id),pad,y,full,height);
+            y+=height+pad;
+        };
+        row(XpStart::QueryLabel,unit+1);
+        row(XpStart::Query,edit);
+        row(XpStart::DirectoryLabel,unit+1);
+        row(XpStart::Directory,edit);
+        if (User::Style(User::GetDlgItem(pane,XpStart::Subfolders)) & 0x10000000)
+            row(XpStart::Subfolders,unit+4);
+        User::MoveWindow(User::GetDlgItem(pane,XpStart::SearchButton),pad,y,half,button);
+        User::MoveWindow(User::GetDlgItem(pane,XpStart::OpenButton),2*pad+half,y,full-half-pad,button);
+        y+=button+pad;
+        row(XpStart::Status,2*unit);
+        row(XpStart::List,rect.bottom-y-pad > unit ? rect.bottom-y-pad : unit);
+        // Repaint the exposed parts of the old rows after the user
+        // expands or collapses options and after a splitter move.
+        User::RedrawWindow(pane,nullptr,0,0x485);
+        return 1;
+    }
+    API_CASE("XPSearchPane")
     API_CASE("XPHelpDialog")
     API_CASE("XPSearchDialog") {
         const unsigned hwnd = a[0], message = a[1], id = a[2]&0xffff, event = a[2]>>16;
-        if (message == 0x10 || (message == 0x111 && id == XpStart::CloseButton)) {
+        const bool pane=API_IS(name,"XPSearchPane");
+        if (pane && message==2) {
+            if (auto *dialog = FindDialog(hwnd); dialog && dialog->find_data) {
+                Free(dialog->find_data);
+                dialog->find_data=0;
+            }
+            return 0;
+        }
+        const bool cancel = message == 0x10 || (message == 0x111 && id == XpStart::CloseButton);
+        if (!pane && cancel) {
             EndDialog(hwnd,0);
             return 1;
         }
         constexpr unsigned resume = 0x8000+17; // continue a bounded walk
-        if (message != 0x110 && message != 0x111 && message != resume) return 0;
+        if (message != 0x110 && message != 0x111 && message != resume &&
+            !(pane && (cancel || message == XpSearchBand::New || message == XpSearchBand::Customize))) return 0;
         const unsigned list = User::GetDlgItem(hwnd,XpStart::List);
         const unsigned status = User::GetDlgItem(hwnd,XpStart::Status);
         const auto add = [&](const char *name) {
@@ -42,6 +93,18 @@
             if (!p) return ~0u;
             const unsigned row = Send(list,0x180,0,p); // LB_ADDSTRING
             Free(p);
+            if (pane && row < XpStart::Search::MaxMatches) {
+                const auto dc = User::GetDC(list);
+                if (dc) {
+                    const auto previous = Gdi::SelectObject(dc,Send(list,0x31,0,0));
+                    Gdi::SIZE size{};
+                    const bool valid = Gdi::GetTextExtentPoint32A(dc,name,int(strlen(name)),&size);
+                    if (previous) Gdi::SelectObject(dc,previous);
+                    User::ReleaseDC(list,dc);
+                    if (valid && size.cx > 0 && unsigned(size.cx+6) > Send(list,0x193,0,0))
+                        Send(list,0x194,size.cx+6,0); // LB_SETHORIZONTALEXTENT
+                }
+            }
             return row;
         };
         const auto set = [&](unsigned control, const char *text) {
@@ -76,21 +139,55 @@
         const unsigned directory = User::GetDlgItem(hwnd,XpStart::Directory);
         const unsigned button = User::GetDlgItem(hwnd,XpStart::SearchButton);
         const unsigned open = User::GetDlgItem(hwnd,XpStart::OpenButton);
-        unsigned context = 0;
+        const unsigned options = pane ? User::GetDlgItem(hwnd,XpStart::Subfolders) : 0;
+        // The modeless pane owns its walk state. A Start window borrows
+        // the worker's allocation until its modal message loop returns.
+        auto *dialog = FindDialog(hwnd);
+        if (!dialog) return 0;
         XpStart::Search search{};
         if (message == 0x110) {
-            context = a[3];
-            User::WindowLong(hwnd,8,context,true); // DWL_USER
-            Store(a[3],&search,sizeof search);
+            if (dialog->find_data) return 0;
+            dialog->find_data = pane ? Allocate(sizeof search) : a[3];
+            if (!dialog->find_data) return 0;
+            Store(dialog->find_data,&search,sizeof search);
             Send(query,0xc5,257,0);
             Send(directory,0xc5,259,0);
+            if (options) {
+                Send(options,0xf1,1,0);
+                User::ShowWindow(options,0);
+            }
             const unsigned disable[] = {open,0};
             Api("EnableWindow",disable);
             return 1;
         }
-        if (!User::WindowLong(hwnd,8,context,false) || !context ||
+        const auto context=dialog->find_data;
+        if (!context ||
             !virtual_memory.Access(context,sizeof search,true) || !Read(context,&search,sizeof search) ||
             !search.Valid()) return 0;
+        if (pane && cancel && !search.depth) {
+            const unsigned bar=XpSearchBand::Bar(User::Parent(hwnd));
+            if (bar) User::PostMessage(bar,0x111,17,User::FindWindowEx(bar,0,"ToolbarWindow32",nullptr));
+            return 1;
+        }
+        if (pane && message == XpSearchBand::Customize) {
+            User::ShowWindow(options,User::Style(options)&0x10000000 ? 0 : 8);
+            User::PostMessage(User::Parent(hwnd),XpSearchBand::Layout,0,0);
+            return 1;
+        }
+        if (pane && message == XpSearchBand::New) {
+            search = {};
+            Store(context,&search,sizeof search);
+            set(query,"");
+            set(directory,"C:\\");
+            set(button,"&Search");
+            set(status,"");
+            Send(list,0x184,0,0);
+            Send(list,0x194,0,0);
+            const unsigned disable[] = {open,0};
+            Api("EnableWindow",disable);
+            Send(hwnd,0x28,query,1);
+            return 1;
+        }
         const bool selected = id == XpStart::List && event == 2;
         if (message == 0x111 && (selected || id == XpStart::OpenButton ||
                                  (id == XpStart::SearchButton && User::GetFocus() == list))) {
@@ -105,7 +202,7 @@
             if (text) Free(text);
             return 1;
         }
-        if (message == 0x111 && id == XpStart::SearchButton) {
+        if (cancel || (message == 0x111 && id == XpStart::SearchButton)) {
             if (search.depth) {
                 search.depth = 0;
                 Store(context,&search,sizeof search);
@@ -116,11 +213,12 @@
             char root[260]{}, pattern[260]{};
             User::GetWindowText(directory,root,sizeof root);
             User::GetWindowText(query,pattern,sizeof pattern);
-            if (!search.Begin(files,root,pattern)) {
+            if (!search.Begin(files,root,pattern,!options || Send(options,0xf0,0,0)==1)) {
                 set(status,"Enter a valid file name and a folder on drive C.");
                 return 1;
             }
             Send(list,0x184,0,0); // LB_RESETCONTENT
+            if (pane) Send(list,0x194,0,0);
             const unsigned disable[] = {open,0};
             Api("EnableWindow",disable);
             set(button,"&Stop");
