@@ -54,7 +54,7 @@ void mainCRTStartup(void)
     uint msg[8];
     RegisterClassA(&klass);
     wide.window = icon.window = CreateWindowExA(0,klass.name,"Adding",0x00cf0000,100,100,200,100,0,0,0,0);
-    icon.icon = LoadIconA(0,32512);
+    icon.icon = LoadIconA(0,32515); // IDI_WARNING, distinct from the tray background
     if (icon.icon && Shell_NotifyIconA(0,&icon))
         SetWindowTextA(icon.window,"Added");
     while (GetMessageA(msg,0,0,0)) DispatchMessageA(msg);

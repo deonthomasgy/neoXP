@@ -244,12 +244,21 @@
                 if (id) {
                     const unsigned get[] = {a[0], 0x1002, 0, 0}; // LVM_GETIMAGELIST
                     const unsigned list = Api("SendMessageA", get);
-                    const unsigned replace = ModuleProcedure(FindModule("COMCTL32.DLL"), "ImageList_ReplaceIcon", 0);
-                    if (list && replace) {
+                    const auto controls = FindModule("COMCTL32.DLL");
+                    const unsigned replace = ModuleProcedure(controls,"ImageList_ReplaceIcon",0);
+                    const unsigned size = ModuleProcedure(controls,"ImageList_GetIconSize",0);
+                    const unsigned dimensions = list && replace && size ? Allocate(8) : 0;
+                    if (dimensions) {
+                        const unsigned query[] = {list,dimensions,dimensions+4};
+                        const bool measured = Call(size,query,3);
+                        const unsigned width = measured ? Read32(dimensions) : 0;
+                        const unsigned height = measured ? Read32(dimensions+4) : 0;
+                        Free(dimensions);
                         // Use group icons from the installed XP files as
                         // resources only. Never execute the NT DLLs here.
-                        const unsigned module = file ? LoadDatafileModule(file) : modules[0].handle;
-                        const unsigned load[] = {module, id, 1, 24, 24, 0};
+                        const bool valid = width && width <= 64 && height && height <= 64;
+                        const unsigned module = !valid ? 0 : file ? LoadDatafileModule(file) : modules[0].handle;
+                        const unsigned load[] = {module,id,1,width,height,0};
                         const unsigned icon = module ? ImageApi("LoadImageA", load) : 0;
                         if (file && module) FreeDatafileModule(module);
                         if (icon) {

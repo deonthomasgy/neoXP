@@ -218,8 +218,10 @@ def tray(host, machine):
     if (machine / 'C/SessionTray.exe').exists() or (machine / 'C/SessionTray.exe').is_symlink():
         raise ValueError('Unexpected existing tray fixture')
     tray_demo(machine)
+    shot = machine / 'tray-icon.bmp'
     log = desktop(host, machine, [
-        r'2.5:guestopen=C:\SessionTray.exe', '4.3:tops=2', '5:click=940,750', '6:tops=2',
+        r'2.5:guestopen=C:\SessionTray.exe', '4.3:tops=2', f'4.5:shot={shot}',
+        '5:click=940,750', '6:tops=2',
         '6.5:rclick=940,750', '7.5:tops=2', '7.9:close=Removed', '9.2:tops=1',
         *open_desktop_item(9.6, 'My Computer'), '12.5:tops=1', '13:menu=quit'])
     frames = snapshots(log, 5)
@@ -227,9 +229,14 @@ def tray(host, machine):
         client = window(frames[i], 'XpSessionTray')
         if not client or client['title'] != expected:
             raise AssertionError(f'Tray icon did not reach {expected}')
-    pager = re.findall(r'frame=(\d+),\d+,(\d+),\d+ .*?class=SysPager ', log)
-    if [int(r) - int(l) for l, r in pager] != [22, 22, 0]:
+    pager = [tuple(map(int, box)) for box in re.findall(
+        r'frame=(\d+),(\d+),(\d+),(\d+) .*?class=SysPager ', log)]
+    if [right - left for left, _, right, _ in pager] != [22, 22, 0]:
         raise AssertionError('The tray failed to allocate and reclaim one icon')
+    with Image.open(shot) as image:
+        pixels = image.crop(pager[0]).convert('RGB').getcolors(1024)
+    if sum(n for n, (r, g, b) in pixels if r > 155 and g > 105 and b < 95) < 12:
+        raise AssertionError('The registered icon never appeared in the tray')
     if window(frames[3], 'XpSessionTray') or window(frames[4], 'XpSessionTray'):
         raise AssertionError('The failed tray client did not exit')
     foreground(frames[4], 'CabinetWClass', 'My Computer')

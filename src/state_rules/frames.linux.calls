@@ -286,5 +286,5 @@ transient  X86::Application::WaitForPlayedSound sites=1  # synchronous PlaySound
 transient  X86::Application::XpUnicodeApi sites=2  # XP file dialogs and DUSER message pump callbacks finish before returning
 transient  X86::Application::XpNtApi sites=16  # The XP display property sheet holds temporary page arrays and COM references across guest callbacks
 transient  X86::Application::XpNtApi::lambda::call sites=5  # The theme selection holds Active Desktop interfaces until the wallpaper change completes
-transient  X86::Application::XpExplorerApi sites=71  # XP shell settings, folder navigation, rename selection, OLE and applet callbacks finish before returning
+transient  X86::Application::XpExplorerApi sites=72  # XP shell settings, folder navigation, rename selection, OLE and applet callbacks finish before returning
 transient  X86::Application::XpExplorerApi::lambda::call sites=15  # Menus, drop targets, file transfer, clipboard, bind parameters and wallpaper preview hold live guest pointers
