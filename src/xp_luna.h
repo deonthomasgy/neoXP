@@ -110,7 +110,7 @@ struct TaskBand {
     int right = 0;
     unsigned active_dc = 0;
     int x = 0, y = 0, width = 0, height = 0;
-    unsigned paint_dc = 0, item_window = 0;
+    unsigned paint_dc = 0, item_window = 0, buffer_dc = 0;
     int item_left = 0;
     void Erase(unsigned hwnd, int left, int end)
     {
@@ -123,10 +123,11 @@ struct TaskBand {
         if (hwnd != window) *this = {hwnd,0};
         if (end > right) right = end;
     }
-    void Prepare(unsigned hwnd, unsigned dc, int left, unsigned target)
+    void Prepare(unsigned hwnd, unsigned dc, int left, unsigned target, bool buffered = false)
     {
         if (hwnd != window) *this = {hwnd,0};
         paint_dc = dc; item_left = left; item_window = target;
+        buffer_dc = buffered ? dc : 0;
     }
     unsigned Edge(unsigned hwnd, unsigned dc, int left, int top, int end, int bottom, bool active)
     {

@@ -26,8 +26,7 @@
             auto read = [&](unsigned p, void *out, unsigned size) {
                 return virtual_memory.Access(p,size,false) && Read(p,out,size);
             };
-            if (!a[3] || !read(a[3],notify,12) || User::Parent(notify[0]) != a[0] ||
-                !XpLuna::Class(notify[0],"SysListView32")) return 0;
+            if (!a[3] || !read(a[3],notify,12) || XpLuna::ListDefView(notify[0]) != a[0]) return 0;
             const int code = int(notify[2]);
             if (code == -109 || code == -111) // LVN_BEGINDRAG or LVN_BEGINRDRAG
                 return XpExplorerApi("XPDesktopDrag",a);
@@ -87,16 +86,24 @@
         if (!XpLuna::enabled) return 0;
         if (!strcmp(host,"MSTaskSwWClass")) {
             // XP gives each toolbar button I_IMAGENONE and supplies the
-            // target HWND at the start of its custom-draw item data. The
-            // older toolbar reserves an icon slot but never draws the icon.
-            // Keep normal notification routing and use only this paint's DC.
+            // target HWND at the start of its custom-draw item data.
             unsigned draw[12], target = 0;
-            if (a[3] && virtual_memory.Access(a[3],sizeof draw,false) && Read(a[3],draw,sizeof draw) &&
-                draw[2] == 0xfffffff4 && draw[3] == 0x10001 && // NM_CUSTOMDRAW, CDDS_ITEMPREPAINT
-                draw[4] && User::Parent(draw[0]) == a[0] && User::WindowFromDC(draw[4]) == draw[0] &&
+            if (!a[3] || !virtual_memory.Access(a[3],sizeof draw,false) || !Read(a[3],draw,sizeof draw) ||
+                draw[2] != 0xfffffff4 || !draw[4] || User::Parent(draw[0]) != a[0] ||
+                !XpLuna::Class(draw[0],"ToolbarWindow32")) return 0; // NM_CUSTOMDRAW
+            const unsigned owner = User::WindowFromDC(draw[4]);
+            const bool buffered = !owner && XpRuntime::standalone && Gdi::GetObjectType(draw[4]) == 10 &&
+                                  FindModule(XpDisplay::controls) != ModuleCapacity; // OBJ_MEMDC
+            if (buffered && draw[3] == 1) { // CDDS_PREPAINT
+                // A v6 repaint can remove the last task without a FillRect
+                // on the toolbar. Forget the covered portion of the band.
+                Gdi::RECT clip{};
+                if (Gdi::GetClipBox(draw[4],&clip) > 1)
+                    XpLuna::tasks.Erase(draw[0],clip.left,clip.right);
+            } else if ((owner == draw[0] || buffered) && draw[3] == 0x10001 && // CDDS_ITEMPREPAINT
                 draw[11] && virtual_memory.Access(draw[11],4,false) && Read(draw[11],&target,4) &&
                 User::IsWindow(target))
-                XpLuna::tasks.Prepare(draw[0],draw[4],int(draw[5]),target);
+                XpLuna::tasks.Prepare(draw[0],draw[4],int(draw[5]),target,buffered);
             return 0;
         }
         // The 9x shell has no context-menu COM servers for XP's namespace
@@ -196,7 +203,10 @@
     }
     API_CASE("SendMessageW") {
         constexpr unsigned set_redraw = 11, insert = 0x443, get_metrics = 0x465, set_metrics = 0x466;
-        if ((a[1] == 0x108e && a[2] == 4) || (a[1] == 0x1003 && !a[2] && a[3])) {
+        // XP's v6 tiles paint the Luna panel through the transparent
+        // rows and own the item spacing, group separators and hover.
+        if (((a[1] == 0x108e && a[2] == 4) || (a[1] == 0x1003 && !a[2] && a[3])) &&
+            (!XpRuntime::standalone || !XpLuna::start_panel || FindModule(XpDisplay::controls) == ModuleCapacity)) {
             char klass[64] = {};
             User::GetClassName(User::Parent(a[0]), klass, sizeof klass);
             if (!strcmp(klass, "DesktopSFTBarHost")) {

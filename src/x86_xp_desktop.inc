@@ -46,8 +46,7 @@
         const unsigned screen[] = {unsigned(point.x),unsigned(point.y)};
         const unsigned dest = Api("WindowFromPoint",screen);
         if (dest != list) {
-            if (dest && User::WindowProcess(dest)==process_id && XpLuna::Class(dest,"SysListView32") &&
-                XpLuna::Class(User::Parent(dest),"SHELLDLL_DefView")) {
+            if (dest && User::WindowProcess(dest)==process_id && XpLuna::ListDefView(dest)) {
                 const unsigned args[] = {list,source,~0u,keys,screen[0],screen[1],dest};
                 XpExplorerApi("XPDesktopDrop",args);
             }
@@ -167,6 +166,21 @@
             return files.store.Lookup(path,id) ? Files::Invalid : id;
         };
         const unsigned from=parent(a[0]), to=parent(a[1]);
+        // Explorer needs the new PIDL in every view. Only the view
+        // performing an in-place rename should select the new item.
+        unsigned editor = 0, item = Files::Invalid;
+        auto &rename = xp_explorer_objects.rename_message;
+        if (from == to && from < Files::Invalid-1) {
+            const auto focus = User::GetFocus();
+            const auto list = XpLuna::Class(focus,"Edit") ? User::Parent(focus) : focus;
+            const auto view = XpLuna::ListDefView(list);
+            char path[260]{};
+            if (view && User::WindowThread(view) == ThreadId() &&
+                !files.FullPath(ReadString(a[1]),path) && !files.store.Lookup(path,item)) {
+                if (!rename) rename = RegisterMessage("neoXP DefView rename");
+                if (rename) editor = view;
+            }
+        }
         if (from!=Files::Invalid || to!=Files::Invalid) {
             // Other XP views belong to different apartments. Let each
             // resolve its current PIDL after the index and move finish.
@@ -177,12 +191,14 @@
                 while (message && (frame = User::FindWindowEx(0,frame,klass,nullptr))) {
                     if (User::WindowProcess(frame) != process_id) continue;
                     const auto view = User::FindWindowEx(frame,0,"SHELLDLL_DefView",nullptr);
-                    if (view) User::PostMessage(view,message,from,to);
+                    if (view && (view != editor || !User::PostMessage(view,rename,from,item)))
+                        User::PostMessage(view,message,from,to);
                 }
             }
         }
         if (!refresh) return 0;
         const unsigned view = User::FindWindowEx(shell,0,"SHELLDLL_DefView",nullptr);
+        if (view && view == editor && User::PostMessage(view,rename,from,item)) return 1;
         return view && User::PostMessage(view,0x111,0x7103,0);
     }
 #include "x86_xp_view_change.inc"

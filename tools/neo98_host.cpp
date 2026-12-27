@@ -29,6 +29,7 @@
 #include "host_mouse_buttons.h"
 #include "host_wheel.h"
 #include "host_settings.h"
+#include "host_input_anchor.h"
 #include "host_xp.h"
 #include "host_xp_luna.h"
 #ifdef __APPLE__
@@ -292,9 +293,10 @@ static void host_guest_resources(HostDeviceService::Service &hardware)
     for (unsigned i = 0; i < status.media; ++i)
         if ((status.medium[i].flags & optical) == optical) ++discs;
     printf("NEO98 HOST resources windows=%u menus=%u gdi=%u processes=%u threads=%u "
-           "kernel=%u heap_bytes=%llu committed_pages=%u mounted=%u host_discs=%u failed_children=%u\n",
+           "kernel=%u heap_bytes=%llu committed_pages=%u mounted=%u host_discs=%u failed_children=%u "
+           "idle_dcs=%u\n",
            User::LiveWindows(), User::MenuCount(), Gdi::LiveObjects(), processes, threads,
-           kernel, heap, pages, mounted, discs, X86::Application::FailedChildren());
+           kernel, heap, pages, mounted, discs, X86::Application::FailedChildren(), User::IdleCachedDCs());
 }
 static void host_dump_all(X86::Application *a)
 {
@@ -6083,7 +6085,9 @@ int main(int real_argc, char **real_argv)
                 int px = s.x, py = s.y;
                 if (!s.path.empty()) {
                     unsigned anchor = 0;
-                    if (const auto bar = s.path.find('|'); bar != std::string::npos) {
+                    if (s.path.front() == '/') {
+                        anchor = HostInput::ChildAnchor(s.path);
+                    } else if (const auto bar = s.path.find('|'); bar != std::string::npos) {
                         const std::string klass = s.path.substr(0, bar), title = s.path.substr(bar + 1);
                         anchor = User::FindWindow(klass.empty() ? nullptr : klass.c_str(), title.empty() ? nullptr : title.c_str());
                         if (anchor && !User::IsVisible(anchor)) anchor = 0;
@@ -6098,7 +6102,10 @@ int main(int real_argc, char **real_argv)
                     }
                     Gdi::RECT frame{};
                     if (anchor && User::GetWindowRect(anchor, &frame)) { px += frame.left; py += frame.top; }
-                    else printf("NEO98 HOST input %s: no window %s\n", s.action.c_str(), s.path.c_str());
+                    else {
+                        printf("NEO98 HOST input %s: no window %s\n", s.action.c_str(), s.path.c_str());
+                        if (s.path.front() == '/') continue;
+                    }
                 }
                 int mx = px, my = py;
                 CanvasToGuest(mx, my);

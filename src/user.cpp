@@ -8233,6 +8233,13 @@ void DrawingChanged(Gdi::HDC dc)
         return;}
 }
 unsigned LiveWindows(){unsigned n=0;for(auto &w:windows)n+=w.used;return n;}
+unsigned IdleCachedDCs()
+{
+    unsigned n = 0;
+    for (auto *e = cache_dcs; e; e = e->next)
+        if (!Held(*e->target,e->dc) && Gdi::ValidDC(e->dc)) ++n;
+    return n;
+}
 unsigned LiveMenus(){unsigned n=0;for(auto &m:menus)n+=m.used;return n;}
 unsigned MenuCapacity(){return MaxMenus;}
 // How many slots of the menu table are taken. Only a diagnosis reads this: a

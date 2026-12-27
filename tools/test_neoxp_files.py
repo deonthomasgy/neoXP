@@ -11,7 +11,7 @@ import tempfile
 from PIL import Image
 
 from test_neoxp_apps import ROOT, hive_digests
-from test_neoxp_desktop import clone_xp_desktop
+from test_neoxp_desktop import FOLDER_VIEW, clone_xp_desktop
 from test_neoxp_desktop_commands import desktop, foreground, visible
 
 DATA = bytes(range(251)) * 153
@@ -55,11 +55,15 @@ def recycling(drive, expected, *, directory=False):
         contents(item / NAME if directory else item)
 
 
-def listing(path, occupied, dx=0, dy=0):
+def listing(path, occupied, frame, dx=0, dy=0):
     # The English XP Tiles and Icons views both draw the first item here.
     # Move away from the row so neither a tooltip nor a cursor can match.
+    if len(frame['lists']) != 1:
+        raise AssertionError('Expected one visible Explorer file list')
+    x, y = frame['lists'][0]
     with Image.open(path) as image:
-        dark = sum(image.crop((41 + dx, 145 + dy, 104 + dx, 201 + dy)).convert('L').histogram()[:230])
+        crop = image.crop((x+10+dx, y+4+dy, x+73+dx, y+60+dy))
+        dark = sum(crop.convert('L').histogram()[:230])
     if (occupied and dark < 150) or (not occupied and dark > 30):
         raise AssertionError('The visible folder listing has the wrong item count')
 
@@ -89,6 +93,10 @@ def rename_cycle(host, machine, src):
                  '4.1:key=1b' if cancel else '4.1:key=0d', '5.4:tops=2']
         if collision:
             steps += ['5.8:key=0d', '6.4:key=1b', '7.5:tops=2', '8:menu=quit']
+        elif not cancel:
+            # The desktop should retain the actual item after a rename.
+            # F2 on an empty selection used to edit My Computer instead.
+            steps += ['5.9:key=71', '6.6:tops=2', '7:key=1b', '8:tops=2', '8.4:menu=quit']
         else:
             steps += ['6.1:menu=quit']
         log, (editing, *modal, done) = desktop(host, machine, *steps)
@@ -98,6 +106,10 @@ def rename_cycle(host, machine, src):
             raise AssertionError('F2 did not enter and leave the label editor')
         if collision:
             check_dialog(modal[0], 'Error Renaming File or Folder')
+        elif not cancel:
+            edit_again = log.split('NEO98 HOST tops ')[3]
+            if 'class=Edit title=' + name + '\n' not in edit_again:
+                raise AssertionError('Desktop F2 lost the renamed file')
         if ('MoveFileW' in log.splitlines()) == cancel:
             raise AssertionError('Unexpected rename operation on commit or Escape')
         contents(other, other_data)
@@ -172,9 +184,9 @@ def across_windows(host, machine, points, into_folder):
     if into_folder:
         x, y = points['Transfer']
         drag_steps = (f'7:down={x},{y}', f'7.3:move={x+20},{y-10}', '7.7:move=173,336',
-                      '8.2:move=394,323', '8.5:up=394,323')
+                      f'8.2:move=159,179{FOLDER_VIEW}', f'8.5:up=159,179{FOLDER_VIEW}')
     else:
-        drag_steps = ('7:down=269,161', '7.3:move=294,172', '7.7:move=232,231',
+        drag_steps = (f'7:down=34,17{FOLDER_VIEW}', f'7.3:move=59,28{FOLDER_VIEW}', '7.7:move=232,231',
                       '8.2:move=122,347', '8.5:up=122,347')
     log, (opened, moved, dropped, done) = desktop(host, machine,
         '2.1:click=520,340', '2.4:type=My D', '2.8:key=0d',
@@ -192,9 +204,8 @@ def across_windows(host, machine, points, into_folder):
     for call in ('RegisterDragDrop', 'RevokeDragDrop', 'MoveFileW'):
         if call not in log.splitlines():
             raise AssertionError('Cross-window drag missed ' + call)
-    left, top = visible(moved, 'CabinetWClass')[0]['frame'][:2]
-    listing(before, not into_folder, left - 27, top - 29)
-    listing(after, into_folder, left - 27, top - 29)
+    listing(before, not into_folder, moved)
+    listing(after, into_folder, dropped)
 
 
 def marquee(host, machine, doc, folder):
@@ -206,8 +217,8 @@ def marquee(host, machine, doc, folder):
         '2.1:click=520,340', '2.4:type=My D', '2.8:key=0d',
         '3.4:wait=CabinetWClass|My Documents', '4.3:type=Transfer',
         '4.7:keydown=11', '4.9:key=43', '5.1:keyup=11', f'5.7:pbdump={previous}',
-        '5.9:tops=2', '6.2:down=100,219', '6.5:move=91,204', '6.9:move=74,176',
-        '7.3:move=42,151', '7.7:up=42,151', '8.2:move=600,480', '8.6:tops=2',
+        '5.9:tops=2', f'6.2:down=69,78{FOLDER_VIEW}', f'6.5:move=60,63{FOLDER_VIEW}', f'6.9:move=43,35{FOLDER_VIEW}',
+        f'7.3:move=11,10{FOLDER_VIEW}', f'7.7:up=11,10{FOLDER_VIEW}', '8.2:move=600,480', '8.6:tops=2',
         '8.9:keydown=11', '9.1:key=43', '9.3:keyup=11', f'10.1:pbdump={current}',
         '10.4:tops=2', '10.7:close=My Documents', '11.8:tops=1', '12.3:menu=quit')
     focus = opened['focus']
@@ -272,9 +283,9 @@ def folder_menus(host, machine, doc, target):
     source, destination = menu_anchor(file_menu), menu_anchor(folder_menu)
     if source == destination:
         raise AssertionError('The folder and file context menus used the same item')
-    listing(before, False)
-    listing(after, True)
-    listing(created, True, source[0] - destination[0], source[1] - destination[1])
+    listing(before, False, opened)
+    listing(after, True, pasted)
+    listing(created, True, saved, source[0] - destination[0], source[1] - destination[1])
     # Return the destination to its empty state for the drag test.
     target.rename(machine / 'menu-copy')
     child.rename(machine / 'menu-folder')
@@ -291,16 +302,16 @@ def within_folder(host, machine, doc):
     before, after = machine / 'before.bmp', machine / 'after.bmp'
     _, (opened, moved, done) = desktop(host, machine,
         '2.1:click=520,340', '2.4:type=My D', '2.8:key=0d',
-        '3.4:wait=CabinetWClass|My Documents', '4.3:tops=1', f'4.6:shot={before}',
+        '3.4:wait=CabinetWClass|My Documents', '4.3:tops=2', f'4.6:shot={before}',
         f'5:down={x},{y}', f'5.3:move={x-25},{y-1}',
         f'5.7:move={(x+tx)//2},{(y+ty)//2}', f'6.1:move={tx},{ty}',
-        f'6.5:up={tx},{ty}', '7:move=600,480', '8.5:tops=1', f'8.7:shot={after}',
+        f'6.5:up={tx},{ty}', '7:move=600,480', '8.5:tops=2', f'8.7:shot={after}',
         '9.3:close=My Documents', '10.5:tops=1', '11:menu=quit')
     for frame in (opened, moved):
         check_folder(frame, 'My Documents')
     foreground(done)
-    listing(before, True, x - tx, y - ty)
-    listing(after, False, x - tx, y - ty)
+    listing(before, True, opened, x - tx, y - ty)
+    listing(after, False, moved, x - tx, y - ty)
     contents(target)
     if doc.exists():
         raise AssertionError('Moving into a child folder left the original behind')
@@ -344,8 +355,8 @@ def restore(host, machine, collision=False):
     before, after, refresh = (machine / f'{state}.bmp' for state in ('before', 'after', 'refresh'))
     steps = ['2.1:click=520,340', '2.4:type=Recycle', '2.8:key=0d',
              '3.6:wait=CabinetWClass|Recycle Bin', '4.2:tops=2',
-             f'4.4:shot={before}', '4.8:rclick=65,158', '5.8:tops=2',
-             '6.1:click=93,162', '6.5:move=490,450']
+             f'4.4:shot={before}', f'4.8:rclick=34,17{FOLDER_VIEW}', '5.8:tops=2',
+             f'6.1:click=62,21{FOLDER_VIEW}', '6.5:move=490,450']
     if collision:
         steps += ['7.2:tops=2', '7.6:key=1b']
     steps += ['9:tops=2', f'9.2:shot={after}', '9.5:key=74', f'10.7:shot={refresh}',
@@ -358,9 +369,9 @@ def restore(host, machine, collision=False):
         check_dialog(later[0], 'Confirm File Replace')
     check_folder(restored, 'Recycle Bin')
     foreground(done)
-    listing(before, True)
-    listing(after, collision)
-    listing(refresh, collision)
+    listing(before, True, folder)
+    listing(after, collision, restored)
+    listing(refresh, collision, restored)
 
 
 def empty(host, machine, cancel):
@@ -437,11 +448,11 @@ def exercise(root, host):
             raise AssertionError('Undo left a second copy in the Recycle Bin')
         after_undo = machine / 'undo.bmp'
         _, (opened, closed) = desktop(host, machine,
-            '2.1:click=520,340', '2.4:type=Recycle', '2.8:key=0d', '4.3:tops=1',
+            '2.1:click=520,340', '2.4:type=Recycle', '2.8:key=0d', '4.3:tops=2',
             f'4.6:shot={after_undo}', '5:close=Recycle Bin', '6.4:tops=1', '7:menu=quit')
         check_folder(opened, 'Recycle Bin')
         foreground(closed)
-        listing(after_undo, False)
+        listing(after_undo, False, opened)
         recycling(drive, 0)
         print('PASS XP canceled Delete and Ctrl+Z preserve originals', flush=True)
         delete(host, machine)
@@ -470,14 +481,14 @@ def exercise(root, host):
             raise AssertionError('Empty Recycle Bin did not compact its index')
         shot = machine / 'empty.bmp'
         _, (folder, network, done) = desktop(host, machine,
-            '2.1:click=520,340', '2.4:type=Recycle', '2.8:key=0d', '4.3:tops=1',
+            '2.1:click=520,340', '2.4:type=Recycle', '2.8:key=0d', '4.3:tops=2',
             f'4.5:shot={shot}', '5:close=Recycle Bin', '6.1:click=520,340',
             '6.4:type=My N', '6.8:key=0d', '8:tops=1',
             '8.5:close=My Network Places', '10:tops=1', '10.5:menu=quit')
         check_folder(folder, 'Recycle Bin')
         check_folder(network, 'My Network Places')
         foreground(done)
-        listing(shot, False)
+        listing(shot, False, folder)
         recycling(drive, 0)
         print('PASS XP drop into Recycle Bin, canceled and confirmed Empty, cold launch and folders', flush=True)
         (machine / 'copied').rename(src)

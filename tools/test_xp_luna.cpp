@@ -136,9 +136,16 @@ int main()
            R"("C:\WINDOWS\system32\rundll32.exe" shell32.dll,Control_RunDLL C:\WINDOWS\system32\SYSDM.CPL)");
     assert(PanelCommand(XpCompat::Rundll,R"(rundll32 C:\Other\shell32.dll,Control_RunDLL SYSDM.CPL)").empty());
     const char *network = "rundll32 shell32.dll,Control_RunDLL ncpa.cpl";
+    const char *programs = "rundll32 shell32.dll,Control_RunDLL appwiz.cpl";
     assert(PanelCommand(XpCompat::Rundll,network).empty());
+    assert(PanelCommand(XpCompat::Rundll,programs).empty());
     XpRuntime::standalone = true;
     assert(PanelCommand(XpCompat::Rundll,network) == std::string(verb)+XpCompat::Connections);
+    assert(PanelCommand(XpCompat::Rundll,programs) == std::string(verb)+XpCompat::AppWiz);
+    assert(PanelCommand(XpCompat::Rundll,(std::string(programs)+".exe").c_str()).empty());
+    assert(PanelCommand(XpCompat::Rundll,R"(rundll32 shell32.dll,Control_RunDLL C:\Tools\appwiz.cpl)").empty());
+    assert(PanelCommand(XpCompat::Rundll,R"(rundll32 C:\WINDOWS\system32\shell32.dll,Control_RunDLL "C:\WINDOWS\system32\appwiz.cpl")") ==
+           R"(rundll32 shell32.dll,Control_RunDLL "C:\WINDOWS\system32\appwiz.cpl")");
     assert(PanelCommand(XpCompat::Rundll,(std::string(network)+".exe").c_str()).empty());
     assert(PanelCommand(XpCompat::Rundll,R"(rundll32 shell32.dll,Control_RunDLL C:\Tools\ncpa.cpl)").empty());
     XpRuntime::standalone = false;

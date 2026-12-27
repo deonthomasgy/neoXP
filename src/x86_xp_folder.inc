@@ -3,7 +3,7 @@
     API_CASE("XpFolderNotify") {
         unsigned lv[12] = {};
         if (!a[3] || !virtual_memory.Access(a[3],12,false) || !Read(a[3],lv,12) ||
-            User::Parent(lv[0]) != a[0] || !XpLuna::Class(lv[0],"SysListView32")) return 0;
+            XpLuna::ListDefView(lv[0]) != a[0]) return 0;
         const bool reset = int(lv[2]) == -104; // LVN_DELETEALLITEMS
         const bool activate = int(lv[2]) == -114; // LVN_ITEMACTIVATE
         if (activate) {

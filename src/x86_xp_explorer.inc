@@ -7,6 +7,7 @@
 #include "xp_start.h"
 #include "xp_notify.h"
 #include "xp_file_transfer.h"
+#include "xp_automation_date.h"
 #include "xp_start_dialog.h"
 #include "xp_search_band.h"
 namespace X86
@@ -108,6 +109,35 @@ unsigned Application::XpExplorerImport(const char *dll, const char *name, unsign
             return NewImport("NEOXP.EXPLORER", e.name, e.argc);
         }
     return 0;
+}
+
+// If the installed symbol font is unavailable, preserve XP's 11px
+// toolbar dropdown ('6') and submenu ('8') in one small raster strike.
+// Both CreateFontW and CreateFontIndirectW request this face.
+static unsigned XpMenuArrows()
+{
+    constexpr unsigned table = 118, bits = table + 5*4, right = bits + 11, face = right + 22;
+    unsigned char font[face + 8] = {};
+    auto word = [&](unsigned off, unsigned x) {
+        font[off] = x & 255;
+        font[off+1] = x >> 8;
+    };
+    word(0,0x200); word(2,sizeof font);
+    word(0x44,8); word(0x46,96); word(0x48,96);
+    word(0x4a,11); word(0x53,400); font[0x55] = 2;
+    word(0x58,11); font[0x5a] = 0x31;
+    word(0x5b,5); word(0x5d,11);
+    font[0x5f] = '5'; font[0x60] = '8';
+    word(0x63,2); word(0x69,face); word(0x71,bits);
+    word(table+2,bits); word(table+4,5); word(table+6,bits);
+    word(table+10,right); word(table+12,11); word(table+14,right); word(table+18,face);
+    font[bits+4] = 0xf8;
+    font[bits+5] = 0x70;
+    font[bits+6] = 0x20;
+    for (unsigned i=0; i<4; ++i)
+        font[right+2+i] = font[right+8-i] = (0x0f << (3-i)) & 0x0f;
+    memcpy(font+face,"Marlett",8);
+    return Gdi::CreateFontMemory(font,sizeof font);
 }
 
 unsigned Application::XpExplorerApi(ApiName name, const unsigned *a)
@@ -230,6 +260,7 @@ unsigned Application::XpExplorerApi(ApiName name, const unsigned *a)
                 unsigned node = 0;
                 const bool known = !strcasecmp(path,"C:\\WINDOWS\\system32\\sysdm.cpl") ||
                     (XpRuntime::standalone && !strcasecmp(path,XpCompat::TimeDate)) ||
+                    (XpRuntime::standalone && !strcasecmp(path,XpCompat::AppWiz)) ||
                     (XpDisplay::available && !strcasecmp(path,XpDisplay::panel));
                 return known && !files.store.Lookup(path,node) && !(files.store.Get(node)->attributes & 16);
             }

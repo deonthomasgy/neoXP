@@ -40,6 +40,14 @@ struct Profile {
     // Allow space for Explorer's installed Folder Options descriptors.
     ShellEntry shell[320] = {};
     unsigned shell_count = 0;
+    // Display fields only. Never carry an installer command, URL, icon
+    // path or registration data into the standalone program list.
+    struct Program {
+        char key[160], name[260], publisher[128], version[64];
+        unsigned size_kb;
+    };
+    Program programs[256] = {};
+    unsigned program_count = 0;
     Entry values[32] = {};
     unsigned count = 0;
     static constexpr char current[] = "Software\\Microsoft\\Windows NT\\CurrentVersion";

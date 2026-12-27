@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "win98_serialui_pages.h"
 #include "dll_routes.h"
+#include "gdi_world.h"
 // New NEO98 module graph, file loading and DLL lifecycle. Export search and
 // ANSI filename copying use the implemented Win98 algorithms.
 #include "registry.h"
@@ -76,11 +77,29 @@ struct Application::LibraryExEnvironment {
  unsigned Duplicate(unsigned p){const char*name=app.ReadString(p);if(app.state==Failed)return 0;if(strlen(name)>=sizeof duplicate){Error(206);return 0;}strcpy(duplicate,name);return 0xf8000000;}
  void Free(unsigned){duplicate[0]=0;}
  // the datafile branch maps the file and never initializes it.
- unsigned Datafile(unsigned p){const char*name=app.ReadString(p);if(app.state==Failed)return 0;return app.LoadDatafileModule(name);}
+ unsigned Datafile(unsigned p) {
+  const char *name = app.ReadString(p);
+  if (app.state == Failed) return 0;
+  // SHLWAPI resolves the task captions via @shell32.dll,-<id>. XP
+  // references the existing image for a datafile request in that case.
+  if (name && Same(name,"shell32.dll") && app.XpShellClient() &&
+      Same(app.modules[0].path,"C:\\WINDOWS\\explorer.exe")) {
+   const unsigned index = app.FindModule(XpRuntime::ShellResource());
+   if (index != Missing && app.modules[index].pe && !app.modules[index].unloading) {
+    ++app.modules[index].references;
+    return app.modules[index].handle;
+   }
+  }
+  return app.LoadDatafileModule(name);
+ }
  unsigned Normal(unsigned p){
   const char *name=app.ReadString(p);
-  // XP SYSDM loads SP2 strings and dialogs from a resource-only image
+  // XP loads applet strings and DirectUI layouts from resource-only images
   // with no executable entry point or relocations. Map its data directly.
+  if(name && (Same(name,"xpsp1res.dll") || Same(name,"xpsp2res.dll")) &&
+     app.XpShellClient() && app.FindModule(XpCompat::AppWiz)!=Missing)
+   return app.LoadDatafileModule(Same(name,"xpsp1res.dll") ?
+       "C:\\WINDOWS\\system32\\xpsp1res.dll" : "C:\\WINDOWS\\system32\\xpsp2res.dll");
   if(app.xp_compatibility&&name&&Same(name,"xpsp2res.dll")&&
      XpCompat::Launcher(app.modules[0].path)&&
      app.FindModule("C:\\WINDOWS\\system32\\sysdm.cpl")!=Missing)
@@ -263,6 +282,10 @@ void Application::RecordMissingExport(const char *importer, const char *exporter
     snprintf(missing_module, sizeof missing_module, "%s", second);
     missing_module_error = 31;
 }
+// XP DUSER checks PEB->LoaderLock->OwningThread before starting its
+// gadget service. Reserve a guest critical section after the 9x process
+// record, in its own page. The native loader remains the lock owner.
+static constexpr unsigned XpLoaderLock = 0x100;
 bool Application::LockLoader()
 {
     while (loader_owner && loader_owner != ThreadId() && state != Failed && state != Exited)
@@ -274,12 +297,23 @@ bool Application::LockLoader()
         return false;
     loader_owner = ThreadId();
     ++loader_depth;
+    if (loader_depth == 1 && process_database && XpRuntime::standalone && xp_compatibility &&
+        !Arm64Process() && (Same(modules[0].path, "C:\\WINDOWS\\explorer.exe") ||
+                            XpCompat::Launcher(modules[0].path))) {
+        Write32(process_database + 0xa0, process_database + XpLoaderLock);
+        Write32(process_database + XpLoaderLock + 12, loader_owner);
+    }
     return true;
 }
 void Application::UnlockLoader()
 {
-    if (loader_depth && !--loader_depth)
+    if (loader_depth && !--loader_depth) {
         loader_owner = 0;
+        if (process_database && XpRuntime::standalone && xp_compatibility &&
+            !Arm64Process() && (Same(modules[0].path, "C:\\WINDOWS\\explorer.exe") ||
+                                XpCompat::Launcher(modules[0].path)))
+            Write32(process_database + XpLoaderLock + 12, 0);
+    }
 }
 unsigned Application::ModuleIndex(unsigned handle, bool allow_unloading)
 {
@@ -349,8 +383,9 @@ bool Application::XpShellClient()
     return Same(modules[0].path,"C:\\WINDOWS\\explorer.exe") || Same(modules[0].path,XpCompat::Winver) ||
            Same(modules[0].path,XpCompat::Verifier) ||
            (XpCompat::Launcher(modules[0].path) &&
-            (FindModule(XpDisplay::panel) != Missing || FindModule(XpCompat::Connections) != Missing ||
-             FindModule(XpCompat::TimeDate) != Missing ||
+            (FindModule(XpDisplay::viewer) != Missing || FindModule(XpDisplay::panel) != Missing ||
+             FindModule(XpCompat::Connections) != Missing ||
+             FindModule(XpCompat::TimeDate) != Missing || FindModule(XpCompat::AppWiz) != Missing ||
              FindModule("C:\\WINDOWS\\system32\\sysdm.cpl") != Missing));
 }
 unsigned Application::LoadModule(const char *input, unsigned parent)
@@ -361,6 +396,12 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
     if (input && XpShellClient()) {
         if (Same(input, "browseui.dll")) input = "C:\\WINDOWS\\system32\\browseui.dll";
         if (Same(input, "linkinfo.dll")) input = "C:\\WINDOWS\\system32\\linkinfo.dll";
+        if (Same(modules[0].path, "C:\\WINDOWS\\explorer.exe") || FindModule(XpCompat::AppWiz) != Missing) {
+            if (Same(input, "duser.dll")) input = XpDisplay::direct_ui;
+            if (Same(input, "msimg32.dll")) input = XpDisplay::drawing;
+        }
+        if (Same(input,"msi.dll") && parent < ModuleCapacity && Same(modules[parent].path,XpCompat::AppWiz))
+            input = XpCompat::Installer;
         if (Same(input, "version.dll")) input = "C:\\WINDOWS\\system32\\version.dll";
         if (Same(input, "comctl32.dll")) {
             // Explorer uses the installed SP3 assembly. Keep the applets
@@ -733,12 +774,14 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
         (Same(importer, XpDisplay::panel) || Same(importer, XpDisplay::theme) ||
          Same(importer, XpCompat::Connections) ||
          Same(importer, XpCompat::TimeDate) ||
+         Same(importer, XpCompat::AppWiz) || Same(importer, XpCompat::Installer) ||
          Same(importer, XpDisplay::viewer) || Same(importer, XpDisplay::imaging) ||
          Same(importer, "C:\\WINDOWS\\system32\\sysdm.cpl") ||
          Same(importer, "C:\\WINDOWS\\system32\\netid.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\msvcp60.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\msvcrt.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\linkinfo.dll") ||
+         Same(importer, XpDisplay::direct_ui) ||
          Same(importer, "C:\\WINDOWS\\system32\\version.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\mydocs.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\urlmon.dll") ||
@@ -758,7 +801,15 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
         *address = app.NewImport(dll, name ? name : symbol, ~0u);
         return *address != 0;
     };
-    if (xp_shell && Same(importer,XpDisplay::controls) && Same(dll,"GDI32.DLL") && name) {
+    if (xp_shell && Same(dll,"GDI32.DLL") && name &&
+        Same(importer,XpDisplay::direct_ui) &&
+        (!strcmp(name,"SetGraphicsMode") || !strcmp(name,"GetWorldTransform") ||
+         !strcmp(name,"SetWorldTransform") || !strcmp(name,"ModifyWorldTransform"))) {
+        *address = app.NewImport("NEOXP.EXPLORER",name,!strcmp(name,"ModifyWorldTransform") ? 3 : 2);
+        return *address != 0;
+    }
+    if (xp_shell && Same(dll,"GDI32.DLL") && name && (Same(importer,XpDisplay::controls) ||
+        Same(importer,XpDisplay::drawing))) {
         if (!strcmp(name,"GdiTransparentBlt")) {
             *address = app.NewImport("NEOXP.NT","TransparentBlt",11);
             return *address != 0;
@@ -781,6 +832,12 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
     }
     if (xp_shell && (!binding || xp_library)) {
         *address = 0;
+        if (Same(importer,XpCompat::AppWiz) &&
+            (Same(dll,"WINSTA.DLL") || Same(dll,"MSGINA.DLL") || Same(dll,"OLEACC.DLL") ||
+             Same(dll,"UXTHEME.DLL"))) {
+            *address = app.XpExplorerImport(dll,name,ordinal);
+            return *address ? true : unavailable();
+        }
         if (Same(dll, "USER32.DLL") && name && !strcmp(name, "SendMessageW") &&
             Same(importer, "C:\\WINDOWS\\system32\\shell32.dll")) {
             *address = app.XpExplorerImport("NEOXP.EXPLORER","XPFolderMessage",0);
@@ -944,6 +1001,12 @@ unsigned Application::ModuleProcedure(unsigned index, const char *name, unsigned
         return XpExplorerImport(Leaf(m.path),name,ordinal);
     if (m.kind == 2 && XpShellClient() &&
         (Same(Leaf(m.path),"OLE32.DLL") || Same(Leaf(m.path),"OLEAUT32.DLL") || Same(Leaf(m.path),"USERENV.DLL")))
+        return XpExplorerImport(Leaf(m.path),name,ordinal);
+    if (m.kind == 2 && name && xp_compatibility && XpRuntime::standalone && !Arm64Process() &&
+        Same(Leaf(m.path),"USER32.DLL") &&
+        (!strcmp(name,"RegisterMessagePumpHook") || !strcmp(name,"UnregisterMessagePumpHook")) &&
+        (Same(modules[0].path, "C:\\WINDOWS\\explorer.exe") || FindModule(XpCompat::AppWiz) != Missing) &&
+        FindModule(XpDisplay::direct_ui) != Missing)
         return XpExplorerImport(Leaf(m.path),name,ordinal);
     // Both imports and GetProcAddress go through the same process-local
     // manager. The host's 9x export table remains unchanged.

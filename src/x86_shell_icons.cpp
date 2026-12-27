@@ -4,6 +4,7 @@
 #include "win98_shell_icons.h"
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 namespace X86 {
 struct Application::ShellIconEnvironment {
@@ -147,8 +148,13 @@ unsigned Application::ShellIconApi(ApiName name,const unsigned *a) {
             path[i]=char(AnsiNarrow(c));
             if(AnsiWide((unsigned char)path[i])!=c) { last_error=1113; return ~0u; }
         }
+        // Explorer's common task links name their icon resource DLL by
+        // leaf. Use the same XP shell image as the indirect captions.
+        const bool shell = XpRuntime::standalone && !strcasecmp(path,"shell32.dll") &&
+            XpShellClient() && !strcasecmp(modules[0].path,"C:\\WINDOWS\\explorer.exe");
         unsigned icons[ShellIconEnvironment::Handles]={};
-        e.large=icons;e.large_guest=a[4];e.ids=a[5];e.guest_name=String(path);
+        e.large=icons;e.large_guest=a[4];e.ids=a[5];
+        e.guest_name=String(shell ? XpRuntime::ShellResource() : path);
         if(!e.guest_name) { last_error=8; return ~0u; }
         const unsigned result=Win98ShellIcons::FileExtract(e,"",a[1],a[2],a[3],a[4]?icons:nullptr,count,a[7]);
         Free(e.guest_name);

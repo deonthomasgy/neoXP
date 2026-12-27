@@ -8,6 +8,95 @@
 #include "x86_xp_descriptor.inc"
 #include "x86_xp_station.inc"
 #include "x86_xp_devices.inc"
+    API_CASE("GetFileSizeEx") {
+        unsigned size[2] = {};
+        const unsigned error = files.Size(a[0],size[0]);
+        if (error) { last_error = error; return 0; }
+        if (!a[1] || !virtual_memory.Access(a[1],sizeof size,true) || !Store(a[1],size,sizeof size)) {
+            last_error = 87;
+            return 0;
+        }
+        return 1;
+    }
+    API_CASE("SetGraphicsMode") {
+        const unsigned previous = Gdi::SetGraphicsMode(a[0],a[1]);
+        if (!previous) last_error = 87;
+        return previous;
+    }
+    API_CASE("GetWorldTransform")
+    API_CASE("SetWorldTransform")
+    API_CASE("ModifyWorldTransform") {
+        Gdi::WorldTransform matrix;
+        if (API_IS(name,"GetWorldTransform")) {
+            if (Gdi::GetWorldTransform(a[0],matrix) && a[1] && Store(a[1],&matrix,sizeof matrix)) return 1;
+        } else {
+            const unsigned operation = API_IS(name,"ModifyWorldTransform") ? a[2] : 4;
+            if ((operation == 1 || (a[1] && Read(a[1],&matrix,sizeof matrix))) &&
+                Gdi::ModifyWorldTransform(a[0],matrix,operation)) return 1;
+        }
+        last_error = 87;
+        return 0;
+    }
+    // XP installs one message pump per process, enabled on each thread
+    // that registers. DUSER releases its shared table on the last detach.
+    API_CASE("UnregisterMessagePumpHook") {
+        auto &pump = threads[current_thread].xp_pump;
+        const unsigned owner = pump.owner;
+        if (!owner) return 0;
+        pump = {};
+        for (const auto &thread : threads)
+            if (!thread.done && thread.xp_pump.owner == owner) return 1;
+        const unsigned shutdown[] = {1,0};
+        return Call(owner,shutdown,2);
+    }
+    API_CASE("RegisterMessagePumpHook") {
+        auto &pump = threads[current_thread].xp_pump;
+        if (!a[0] || pump.owner) return 0;
+        for (const auto &thread : threads) {
+            if (thread.done || !thread.xp_pump.owner) continue;
+            if (thread.xp_pump.owner != a[0]) return 0;
+            pump = thread.xp_pump;
+            return 1;
+        }
+        unsigned table[] = {20, XpExplorerImport("NEOXP.EXPLORER","XPPumpPeek",0),
+            XpExplorerImport("NEOXP.EXPLORER","XPPumpWait",0),0,0};
+        if (!table[1] || !table[2]) return 0;
+        const unsigned slot = Allocate(sizeof table);
+        if (!slot) return 0;
+        const unsigned init[] = {0,slot};
+        const bool ok = Store(slot,table,sizeof table) && Call(a[0],init,2) &&
+            Read(slot,table,sizeof table) && table[0] == sizeof table && table[1];
+        Free(slot);
+        if (ok) pump = {a[0],table[1],table[2]};
+        return ok;
+    }
+    API_CASE("WaitMessage") {
+        // DUSER advances DirectUI animations during its queue wait. A plain
+        // USER wait leaves the current frame frozen until unrelated input.
+        const unsigned wait = threads[current_thread].xp_pump.wait;
+        if (!wait) return MultiwaitApi(name,a);
+        const unsigned queue[] = {0x4ff,0}; // QS_ALLINPUT, no timeout
+        return Call(wait,queue,2);
+    }
+    API_CASE("XPPumpPeek") return Api(a[5] ? "GetMessageA" : "PeekMessageA",a);
+    API_CASE("XPPumpWait") {
+        const unsigned wait[] = {0,0,a[1] ? a[1] : ~0u,a[0],0};
+        return MultiwaitApi("MsgWaitForMultipleObjectsEx",wait) == 0;
+    }
+    API_CASE("GetRoleTextW") {
+        // XP keeps the localized MSAA role names in OLEACCRC's string
+        // table. Load it as data, without bringing up a COM server.
+        if (a[0] > 0x40 || (a[1] && !a[2])) return 0;
+        const unsigned module = LoadDatafileModule("C:\\WINDOWS\\system32\\oleaccrc.dll");
+        if (!module) return 0;
+        const unsigned scratch = a[1] ? 0 : Allocate(512);
+        const unsigned text[16] = {module,1100+a[0],a[1] ? a[1] : scratch,a[1] ? a[2] : 256};
+        unsigned result = 0;
+        const bool loaded = text[2] && XpUnicodeApi("LoadStringW",text,result);
+        if (scratch) Free(scratch);
+        FreeDatafileModule(module);
+        return loaded ? result : 0;
+    }
     API_CASE("SaferGetPolicyInformation") {
         // No NT software restriction policy service is mounted. Report
         // an unsupported query without supplying a guest policy value.
@@ -131,6 +220,11 @@
         }
         bool thumbnail = false;
         const auto *path = (context & 1) ? XpShell::Server(id) : nullptr;
+        // The applet's list worker activates its own installed AppMgr
+        // class to enumerate programs in the guest registry.
+        static constexpr XpShell::Class manager(u"{352ec2b7-8b9a-11d1-b8ae-006008059382}",XpCompat::AppWiz);
+        if (!path && (context & 1) && !memcmp(id,manager.id,sizeof id) &&
+            FindModule(manager.path)!=ModuleCapacity) path = manager.path;
         if (!path && (context & 1) && XpDisplay::available && FindModule(XpDisplay::panel) != Missing) {
             char16_t cls[39] = {};
             XpShell::Format(id,cls);
@@ -372,6 +466,34 @@
         }
         return cannotOpen;
     }
+    API_CASE("CLSIDFromProgID") {
+        // Common tasks in Printers and Faxes ask for optional COM
+        // providers. Resolve installed ProgIDs from the guest's HKCR.
+        // This host has no OLE 1 class registration service.
+        constexpr unsigned invalid = 0x80070057, badClass = 0x800401f3, absent = 0x80040154;
+        unsigned id[4]{};
+        if (!a[0] || !a[1] || !virtual_memory.Access(a[1],sizeof id,true)) return invalid;
+        char prog[256]{};
+        for (unsigned i=0; i<sizeof prog; ++i) {
+            char16_t c = 0;
+            if (a[0] > ~0u-2*i-1 || !virtual_memory.Access(a[0]+2*i,2,false) ||
+                !Read(a[0]+2*i,&c,2)) return invalid;
+            if (!c) break;
+            if (i+1==sizeof prog || c<32 || c=='\\' || c=='/') return badClass;
+            prog[i] = AnsiNarrow(c);
+            if (AnsiWide(static_cast<unsigned char>(prog[i])) != c) return badClass;
+        }
+        if (!prog[0] || !Store(a[1],id,sizeof id)) return invalid;
+        auto &store = registry.store;
+        unsigned entry=0, key=0;
+        bool created=false;
+        const Registry::Value *value = nullptr;
+        if (store.Open(store.roots[0],prog,false,entry,created) ||
+            store.Open(entry,"CLSID",false,key,created) ||
+            store.Query(key,"",value) || !value) return absent;
+        if (value->type!=1 || !XpShell::ParseClassValue(value->data,value->size,id)) return badClass;
+        return Store(a[1],id,sizeof id) ? 0 : invalid;
+    }
     API_CASE("CLSIDFromString")
     API_CASE("IIDFromString") {
         unsigned id[4] = {};
@@ -574,6 +696,9 @@
         char16_t face[8]={};
         if (!a[0] || a[0]>~0u-44 || !Read(a[0],font,28) || !Read(a[0]+28,face,sizeof face) ||
             memcmp(face,u"Marlett",sizeof face))return 0;
+        if (XpRuntime::standalone && font[23] == 2 && Read32(a[0]) == 11 &&
+            !Read32(a[0]+4) && !Read32(a[0]+8) && !Read32(a[0]+12))
+            return XpMenuArrows();
         memcpy(font+28,"MS Sans Serif",14);
         font[23]=1;
         const unsigned p=Allocate(sizeof font);
@@ -822,28 +947,7 @@
             result = FontCreateApi("CreateFontA",args);
             if (!result && a[0] == 11 && !a[1] && !a[2] && !a[3] && a[8] == 2 &&
                 !strcasecmp(ReadString(p),"Marlett")) {
-                // Without a TrueType driver COMCTL32 draws the numeral '6'
-                // on each dropdown. Give its 11px symbol request a tiny FNT
-                // with a blank default and a centred downward triangle.
-                constexpr unsigned bits = 118 + 3*4, face = bits + 11;
-                unsigned char font[face + 8] = {};
-                auto word = [&](unsigned off,unsigned x) {
-                    font[off] = x & 255;
-                    font[off+1] = x >> 8;
-                };
-                word(0,0x200); word(2,sizeof font);
-                word(0x44,8); word(0x46,96); word(0x48,96);
-                word(0x4a,11); word(0x53,400); font[0x55] = 2;
-                word(0x58,11); font[0x5a] = 0x31;
-                word(0x5b,5); word(0x5d,5);
-                font[0x5f] = '5'; font[0x60] = '6';
-                word(0x63,1); word(0x69,face); word(0x71,bits);
-                word(120,bits); word(122,5); word(124,bits); word(128,face);
-                font[bits+4] = 0xf8;
-                font[bits+5] = 0x70;
-                font[bits+6] = 0x20;
-                memcpy(font+face,"Marlett",8);
-                result = Gdi::CreateFontMemory(font,sizeof font);
+                result = XpMenuArrows();
             }
         }
         Free(p);

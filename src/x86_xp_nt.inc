@@ -119,6 +119,7 @@ unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ord
         {"NTDLL.DLL", "NtOpenSymbolicLinkObject", 3},
         {"NTDLL.DLL", "RtlLengthSid", 1},
         {"KERNEL32.DLL", "GlobalMemoryStatusEx", 1},
+        {"KERNEL32.DLL", "VerifyVersionInfoW", 4},
         {"USER32.DLL", "wsprintfW", 0x80000002u},
         {"USER32.DLL", "wvsprintfW", 3},
         {"ADVAPI32.DLL", "CheckTokenMembership", 3},
@@ -635,6 +636,7 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
         return write(a[1], basic, sizeof basic) ? 0 : BadAddress;
     }
     API_CASE("GetSystemWindowsDirectoryW")
+    API_CASE("VerifyVersionInfoW")
     API_CASE("GlobalMemoryStatusEx") {
         unsigned value = 0;
         if (API_IS(name, "GetSystemWindowsDirectoryW")) {

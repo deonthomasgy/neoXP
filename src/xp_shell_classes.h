@@ -28,6 +28,16 @@ inline constexpr bool Parse(const char16_t (&text)[39], unsigned (&id)[4])
     return true;
 }
 
+// The host's registry stores strings as bytes. A REG_SZ can omit its
+// terminator. Never read beyond the supplied default value of a CLSID key.
+inline bool ParseClassValue(const unsigned char *data, unsigned size, unsigned (&id)[4])
+{
+    if (!data || (size != 38 && size != 39)) return false;
+    char16_t text[39] = {};
+    for (unsigned i = 0; i < size; ++i) text[i] = data[i];
+    return Parse(text,id);
+}
+
 inline constexpr void Format(const unsigned (&id)[4], char16_t (&text)[39])
 {
     constexpr char hex[] = "0123456789ABCDEF";
@@ -67,6 +77,7 @@ inline constexpr Class RecycleBin(u"{645ff040-5081-101b-9f08-00aa002f954e}", She
 // Unsupported classes remain unregistered on the standalone desktop.
 inline constexpr Class Installed[] = {
     {u"{3f4eef80-bfe8-11d0-a3a5-00c04fd706ec}", Browser}, // Image List Cache
+    {u"{72eb61e0-8672-4303-9175-f2e4c68b2e7c}", Shell}, // Namespace Walker
     ImageExtractor,
     {u"{66e4e4fb-f385-4dd0-8d74-a2efd1bc6178}", XpDisplay::viewer}, // Image data factory
     {u"{ecd4fc4d-521c-11d0-b792-00a0c90312e1}", Browser}, // Shell Rebar BandSite
@@ -76,6 +87,7 @@ inline constexpr Class Installed[] = {
     {u"{a5e46e3a-8849-11d1-9d8c-00c04fc99d61}", Web}, // Microsoft Browser Architecture
     {u"{42aedc87-2188-41fd-b9a3-0c966feabec1}", Web}, // MruPidlList
     {u"{603d3800-bd81-11d0-a3a5-00c04fd706ec}", Browser}, // Background Task Scheduler
+    {u"{4622ad11-ff23-11d0-8d34-00a0c90f2719}", Shell}, // Classic Start Menu
     {u"{3f6953f0-5359-47fc-bd99-9f2cb95a62fd}", Shell}, // Personal Start Menu
     {u"{5b4dae26-b807-11d0-9815-00c04fd91972}", Shell}, // Menu Band
     Link,
@@ -100,6 +112,7 @@ inline constexpr Class Installed[] = {
     {u"{7b8a2d95-0ac9-11d1-896c-00c04fb6bfc4}", Urlmon}, // Internet Zone Manager
     {u"{4a7ded0a-ad25-11d0-98a8-0800361b1103}", "C:\\WINDOWS\\system32\\mydocs.dll"},
     {u"{01e04581-4eee-11d0-bfe9-00aa005b4383}", Browser}, // Address Bar
+    {u"{43a8f463-4222-11d2-b641-006097df5bd4}", Web}, // Shell Name Space ListView
     {u"{efa24e61-b078-11d0-89e4-00c04fc9e26e}", Web}, // Favorites Band
     {u"{efa24e62-b078-11d0-89e4-00c04fc9e26e}", Web}, // History Band
     {u"{efa24e64-b078-11d0-89e4-00c04fc9e26e}", Web}, // Explorer Band

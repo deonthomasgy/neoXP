@@ -13,6 +13,7 @@ from host_window_lists import tops
 from test_neoxp_apps import ROOT, hive_digests
 from test_neoxp_desktop import clone_xp_desktop, run_desktop
 from test_neoxp_desktop_commands import visible
+from test_neoxp_explorer import start_item
 from test_neoxp_launch import EXPLORER
 
 DISPLAY = '@#32770|Display Properties'
@@ -60,7 +61,7 @@ def applets(host, machine):
     # Select by installed name because Date and Time and other supported
     # applets change the icon order in this folder.
     log, frames = session(host, machine,
-        '2.5:click=22,752', '3.5:click=236,482', '4.5:wait=CabinetWClass|Control Panel',
+        '2.5:click=22,752', f'3.5:click={start_item("Control Panel")}', '4.5:wait=CabinetWClass|Control Panel',
         '5.5:tops=1', '6:key=24', '6.3:type=System', '7.2:key=0d',
         '8.8:tops=2', '9.4:key=1b', '10.5:key=24', '10.8:type=Display', '11.7:key=0d',
         '13.5:tops=2', '14.2:key=1b', '15.3:key=24', '15.6:type=Printers and Faxes',
@@ -89,6 +90,40 @@ def applets(host, machine):
     active(system, 'System Properties')
     active(done, 'Program Manager', dialogs=0)
     print('PASS Run > desk.cpl and control sysdm.cpl', flush=True)
+
+
+def category_pages(host, machine):
+    # The XP category links send names such as @Desktop to desk.cpl.
+    # Opening the right applet on the default Themes tab is insufficient.
+    steps = ['2.5:dblclick=34,15', '3.1:wait=CabinetWClass|My Computer', '4.1:click=110,236',
+             '5.1:wait=CabinetWClass|Control Panel', '5.9:tops=3', '6.5:click=395,223', '8:tops=3']
+    pages = ('Themes', 'Desktop', 'Screen Saver', 'Settings')
+    for i in range(len(pages)):
+        start, y = 8.2 + 5.6*i, 244 + 30*i
+        steps.extend((f'{start:.1f}:move=337,{y}', f'{start+.6:.1f}:click=337,{y}',
+                      f'{start+1.1:.1f}:wait=#32770|Display Properties', f'{start+3.3:.1f}:tops=2',
+                      f'{start+3.8:.1f}:key=1b', f'{start+5.1:.1f}:tops=2'))
+    # Closing the last cabinet must leave the desktop list ready for
+    # keyboard navigation without clicking it to restore focus.
+    log, frames = session(host, machine, *steps, '30.7:close=Control Panel', '32:tops=2',
+        '32.5:key=24', '32.9:type=My Computer', '33.8:key=0d', '35.8:tops=2',
+        '36.1:close=My Computer', '37.4:tops=2', '37.8:menu=quit')
+    first = active(frames[0], 'Control Panel', dialogs=0, folders=1)
+    for frame in frames[1:-3:2]:
+        panel = active(frame, 'Control Panel', dialogs=0, folders=1)
+        if panel['id'] != first['id']:
+            raise AssertionError('The display task replaced the Control Panel window')
+    pieces = log.split('NEO98 HOST tops ')[1:]
+    for i, page in enumerate(pages):
+        active(frames[2+2*i], 'Display Properties', folders=1)
+        selected = re.findall(r'^NEO98 HOST child .*?visible=1 .*?class=#32770 title=(.*)$',
+                              pieces[2+2*i], re.M)
+        if [name.strip() for name in selected] != [page]:
+            raise AssertionError('Control Panel did not open the requested display page ' + page)
+    active(frames[-3], 'Program Manager', dialogs=0)
+    active(frames[-2], 'My Computer', dialogs=0, folders=1)
+    active(frames[-1], 'Program Manager', dialogs=0)
+    print('PASS Appearance and Themes links to four display pages and return to desktop keyboard', flush=True)
 
 
 def picture(machine, name, source='Autumn.jpg', placement='Stretch', *, outside=False, size=(1024, 768)):
@@ -323,6 +358,7 @@ def exercise(root, host):
         clone_xp_desktop(source, machine)
         before = hive_digests(machine / 'C')
         identity(host, machine)
+        category_pages(host, machine)
         applets(host, machine)
         themes(host, machine)
         appearance(host, machine)

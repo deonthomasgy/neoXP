@@ -24,8 +24,13 @@ def desktop(host, machine, *steps, resolution='1024x768'):
     frames = tops(log)
     if len(frames) != sum(':tops=' in step for step in steps):
         raise AssertionError('Not all desktop checkpoints were reached')
-    for frame, focus in zip(frames, re.findall(r'^NEO98 HOST tops .*?focus=(\w+)', log, re.M), strict=True):
-        frame['focus'] = focus
+    for frame, piece in zip(frames, log.split('NEO98 HOST tops ')[1:], strict=True):
+        frame['focus'] = re.match(r'.*?focus=(\w+)', piece)[1]
+        # The optional task pane changes the actual view's origin. Exclude
+        # the desktop's full-screen list and hidden Start menu controls.
+        frame['lists'] = [(int(x), int(y)) for x, y in re.findall(
+            r'^NEO98 HOST child id=\w+ visible=1 frame=(-?\d+),(-?\d+),.*? class=SysListView32\b',
+            piece, re.M) if int(x) > 0 and int(y) > 0]
         for klass in ('Progman', 'Shell_TrayWnd'):
             if len(visible(frame, klass)) != 1:
                 raise AssertionError('Missing or duplicate ' + klass)

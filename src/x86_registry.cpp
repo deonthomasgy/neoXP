@@ -2,6 +2,7 @@
 // Win32 ABI adapter to NEO98's shared native registry service.
 #include "x86_app.h"
 #include "xp_runtime.h"
+#include "xp_display.h"
 #include <strings.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -123,6 +124,25 @@ unsigned Application::RegistryCall(ApiName name, const unsigned *a)
     unsigned key = 0, result = registry.Key(a[0], key);
     if (result)
         return result;
+    // An incomplete XP installation can still open folders in classic
+    // mode. Keep this effective setting local to Explorer, as it writes
+    // its complete Advanced preferences back when starting the shell.
+    auto classicFolderFallback = [&]() {
+        if (!XpRuntime::standalone || !xp_compatibility || Arm64Process() || !a[1] ||
+            strcasecmp(modules[0].path,"C:\\WINDOWS\\explorer.exe") ||
+            strcasecmp(ReadString(a[1]),"WebView")) return false;
+        char path[260] = {};
+        if (!store.Path(key,path,sizeof path) || strcasecmp(path,
+            "HKEY_USERS\\.Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"))
+            return false;
+        const char *providers[] = {XpDisplay::controls, XpDisplay::direct_ui, XpDisplay::drawing};
+        for (const char *file : providers) {
+            unsigned node = 0;
+            if (files.store.Lookup(file,node) || !files.store.Get(node) ||
+                (files.store.Get(node)->attributes & 16)) return true;
+        }
+        return false;
+    };
     switch (name.id)
     {
     API_CASE("RegFlushKey")
@@ -166,6 +186,10 @@ unsigned Application::RegistryCall(ApiName name, const unsigned *a)
         {
             delete[] bytes;
             return 87;
+        }
+        if (a[3] == 4 && size == 4 && !memcmp(bytes,"\0\0\0",4) && classicFolderFallback()) {
+            delete[] bytes;
+            return 0; // Same effective value. Preserve the preference for the next complete launch.
         }
         result = store.Set(key, ReadString(a[1]), a[3], bytes, size);
         if (!result && XpRuntime::standalone && xp_compatibility && !Arm64Process() &&
@@ -250,18 +274,9 @@ unsigned Application::RegistryCall(ApiName name, const unsigned *a)
             return 0;
         if (capacity < value->size)
             return 234;
-        // Existing standalone journals may enable Explorer's DirectUI
-        // task pane. Keep this process on the classic view until that
-        // optional provider exists, preserving the saved user preference.
-        if (XpRuntime::standalone && xp_compatibility && !Arm64Process() && value->type == 4 &&
-            value->size == 4 && a[1] && !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
-            !strcasecmp(ReadString(a[1]), "WebView")) {
-            char path[260] = {};
-            if (store.Path(key,path,sizeof path) && !strcasecmp(path,
-                "HKEY_USERS\\.Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced")) {
-                Write32(a[4],0);
-                return 0;
-            }
+        if (value->type == 4 && value->size == 4 && classicFolderFallback()) {
+            Write32(a[4],0);
+            return 0;
         }
         Store(a[4], value->data, value->size);
         return 0;

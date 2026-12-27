@@ -53,6 +53,19 @@ int main(int argc, char **argv)
     for (int dpi : {96,120}) {
         Gdi::SetDpi(dpi,dpi,dpi,dpi);
         HostXpFonts::Install(Read);
+        for (unsigned size : {11u, 13u}) {
+            const auto *symbols = GdiFonts::Match("Marlett",int(size),400,false,2);
+            assert(symbols && symbols->ppem==size);
+            const auto &f = symbols->font;
+            assert(f.data[0x55]==2 && f.Height()==size && f.Ascent()==size);
+            for (char c : {'5','6','8','a','y'}) {
+                const auto index=f.Index(c);
+                assert(f.Width(index)==size);
+                unsigned ink=0;
+                for (unsigned i=0;i<((size+7)/8)*size;++i) ink+=f.data[f.Bits(index)+i]!=0;
+                assert(ink);
+            }
+        }
         const auto &menu = Match("Tahoma",11,400);
         assert(menu.Height()==13 && menu.Ascent()==11);
         assert(menu.Width(menu.Index('i'))==2 && menu.Width(menu.Index('m'))==8);
@@ -67,5 +80,5 @@ int main(int argc, char **argv)
         assert(!GdiFonts::RoleFace(GdiFonts::SystemRole) && !GdiFonts::Match("MS Sans Serif",0,400,false,1));
         GdiFonts::Reset();
     }
-    std::puts("PASS XP SP3 Luna strikes, metrics, weights, CP1252, missing files and DPI");
+    std::puts("PASS XP SP3 Luna strikes, metrics, weights, CP1252, Marlett symbols, missing files and DPI");
 }

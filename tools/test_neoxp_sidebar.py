@@ -27,13 +27,13 @@ def favorites(host, machine):
         *open_desktop_item(2.3, 'My Computer'), '5.1:click=172,127', r'5.6:type=C:\Fixture',
         '6.1:key=0d', '7.5:tops=3', '7.8:keydown=11', '7.9:key=49', '8:keyup=11',
         '9.4:tops=3', '9.8:click=56,175', '11.4:tops=3', '11.8:type=Window Place', '12.6:key=0d',
-        '14.2:tops=3', '14.6:key=74', '15.9:tops=3', '16.5:click=49,99', '17.8:tops=3',
+        '14.2:tops=3', '16.5:click=49,99', '17.8:tops=3',
         '18.2:click=85,204', '20.1:tops=3', '20.6:menu=quit')
     for i, frame in enumerate(frames):
         if i == 2:
             foreground(frame, '#32770', 'Add Favorite')
         else:
-            foreground(frame, 'CabinetWClass', 'My Computer' if i == 5 else 'Fixture')
+            foreground(frame, 'CabinetWClass', 'My Computer' if i == 4 else 'Fixture')
             if frames[0]['foreground'] != frame['foreground'] or visible(frame, '#32770'):
                 raise AssertionError('Saved favorite did not reuse the open cabinet')
     if 'class=SysTreeView32 title=Favorites' not in log or 'Browse for Folder' in log:
@@ -54,7 +54,7 @@ def favorites(host, machine):
     if (r'class=Edit title=C:\Fixture' not in log or 'class=SysTreeView32 title=History' not in log
             or link.read_bytes() != saved):
         raise AssertionError('Lost the saved target or failed to switch from Favorites to History')
-    print('PASS XP Add Favorite, F5, local folder shortcut after restart and History pane')
+    print('PASS XP Add Favorite, immediate refresh, folder shortcut after restart and History pane')
 
 
 def exercise(root, host):

@@ -10,10 +10,38 @@ inline bool Class(unsigned window, const char *name)
     char label[64];
     return window && User::GetClassName(window,label,sizeof label) && !strcmp(name,label);
 }
+// XP reparents the file list into its DirectUI host when common tasks
+// are enabled. DefView still receives LVN notifications and owns the
+// shell browser and drop target. Ignore unrelated lists in other panes.
+inline unsigned ListDefView(unsigned list)
+{
+    if (!Class(list,"SysListView32")) return 0;
+    unsigned parent = User::Parent(list);
+    if (Class(parent,"CtrlNotifySink")) parent = User::Parent(parent);
+    if (Class(parent,"DirectUIHWND")) parent = User::Parent(parent);
+    if (Class(parent,"DUIViewWndClassName")) parent = User::Parent(parent);
+    return Class(parent,"SHELLDLL_DefView") ? parent : 0;
+}
+// XP can focus a file list under a hidden notification sink while
+// DirectUI shows the view. Only its live host can stand in for the sink.
+inline bool VisibleHostedList(unsigned list, unsigned frame)
+{
+    const unsigned sink = User::Parent(list);
+    if (!(User::Style(list) & 0x10000000) || !Class(sink,"CtrlNotifySink")) return false;
+    const unsigned view = ListDefView(list), host = User::Parent(sink);
+    return view && User::Parent(view) == frame && Class(host,"DirectUIHWND") &&
+           User::IsVisible(host) && User::IsVisible(view);
+}
+// XP v6 paints a task button into a temporary compatible DC before
+// blitting it to the toolbar. Keep the association local to Luna.
+inline unsigned TaskWindow(unsigned dc)
+{
+    return dc && dc == tasks.buffer_dc ? tasks.window : User::WindowFromDC(dc);
+}
 inline bool Tasks(unsigned dc)
 {
     if (!enabled) return false;
-    const auto hwnd = User::WindowFromDC(dc);
+    const auto hwnd = TaskWindow(dc);
     return Class(hwnd,"ToolbarWindow32") && Class(User::Parent(hwnd),"MSTaskSwWClass");
 }
 inline bool DesktopLabel(unsigned dc)
@@ -26,7 +54,7 @@ inline bool DesktopLabel(unsigned dc)
 }
 inline bool TaskBackground(unsigned dc, const Gdi::RECT &rect, bool erase)
 {
-    const auto hwnd = User::WindowFromDC(dc);
+    const auto hwnd = TaskWindow(dc);
     const auto bar = User::Parent(User::Parent(User::Parent(hwnd)));
     Gdi::RECT full{};
     if (!Class(bar,"Shell_TrayWnd") || !User::GetWindowRect(bar,&full)) return false;

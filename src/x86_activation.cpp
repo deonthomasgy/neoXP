@@ -5,6 +5,7 @@
 #include "x86_app.h"
 #include "user_settings.h"
 #include "xp_tasks.h"
+#include "xp_luna_shell.h"
 #include "win16_machine.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -618,7 +619,10 @@ unsigned Application::SwitchForeground(unsigned hwnd, unsigned flags, unsigned c
     // list view.
     const unsigned kept = parked.focus ? parked.focus : User::KeptQueueFocus(target);
     User::KeepQueueFocus(target, 0);
-    if (kept && kept != hwnd && User::IsWindow(kept) && User::IsVisible(kept))
+    if (kept && kept != hwnd && User::IsWindow(kept) &&
+        (User::IsVisible(kept) ||
+         (XpRuntime::standalone && xp_compatibility && !Arm64Process() &&
+          User::WindowProcess(kept) == process_id && XpLuna::VisibleHostedList(kept, hwnd))))
     {
         ActivationEnvironment f(*this);
         f.acting = target;
@@ -1007,8 +1011,20 @@ unsigned Application::ActivateNext(unsigned hwnd, unsigned code)
     // Clicking a desktop icon makes Progman the previous queue. Closing
     // the new XP folder should uncover another task, if one is visible.
     if (XpRuntime::standalone && code == 3 && !User::Owner(hwnd) &&
-        XpTasks::ShellWindow(target) && !XpTasks::ShellWindow(hwnd))
-        if (const auto next = XpTasks::Next(hwnd,false,false); next && next != hwnd) target = next;
+        XpTasks::ShellWindow(target) && !XpTasks::ShellWindow(hwnd)) {
+        if (const auto next = XpTasks::Next(hwnd,false,false); next && next != hwnd) {
+            target = next;
+        } else if (XpLuna::Class(target,"Shell_TrayWnd") &&
+                   (XpLuna::Class(hwnd,"CabinetWClass") || XpLuna::Class(hwnd,"ExploreWClass"))) {
+            // A Control Panel applet can leave the tray as the most
+            // recent queue. After closing the last folder, desktop
+            // type-ahead and Enter need the shell's icon view instead.
+            const auto desktop = User::FindWindow("Progman",nullptr);
+            if (desktop && User::WindowProcess(desktop) == User::WindowProcess(hwnd) &&
+                User::IsVisible(desktop) && User::IsEnabled(desktop))
+                target = desktop;
+        }
+    }
     if (ActivationTrace())
         fprintf(stderr, "ACTIVATE next process=%u hwnd=%u code=%u target=%u previous_queue=%u\n", ProcessId(), hwnd,
                 code, target, e.globals.previous_queue);

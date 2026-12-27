@@ -19,6 +19,7 @@ from PIL import Image, ImageChops
 from host_window_lists import tops, window
 from test_neoxp_apps import ROOT, hive_digests
 from test_neoxp_desktop import COMCTL_V6, clone_xp_desktop, open_desktop_item, run_desktop
+from test_neoxp_explorer import children, start_item, task_color
 from test_neoxp_launch import EXPLORER
 
 START = ['0:wait=Shell_TrayWnd']
@@ -54,17 +55,22 @@ def desktop(host, machine, steps, size='1024x768'):
 
 
 def tasks(host, machine):
+    empty, active, hidden, restored, cleared = (machine / f'task-{i}.bmp' for i in range(5))
     log = desktop(host, machine, [
+        f'1.9:shot={empty}',
         *open_desktop_item(2.1, 'My Computer'),
         *open_desktop_item(4.3, 'My Documents', '11,696'),
         '6.8:tops=2', '7:click=163,752', '7.4:move=500,500',
-        '8.5:tops=1', '9:click=163,752', '9.4:move=500,500', '10.5:tops=1',
-        '11:click=163,752', '11.4:move=500,500', '12.5:tops=1', '13:click=337,752', '14.5:tops=1',
+        '8.5:tops=1', f'8.6:shot={active}', '9:click=163,752', '9.4:move=500,500',
+        '10.5:tops=1', f'10.6:shot={hidden}', '11:click=163,752', '11.4:move=500,500',
+        '12.5:tops=1', f'12.6:shot={restored}', '13:click=337,752', '14.5:tops=1',
         '15:keydown=12', '15.1:key=09', '15.2:keyup=12', '16:tops=1',
         '16.3:keydown=12', '16.4:keydown=10', '16.5:key=09', '16.6:keyup=10', '16.7:keyup=12',
         '17.5:tops=1', '17.8:close=My Documents', '18.8:tops=1',
         '19:keydown=5b', '19.1:key=44', '19.2:keyup=5b', '20:tops=1', '20.3:keydown=5b',
-        '20.4:key=44', '20.5:keyup=5b', '21.4:tops=1', '22:menu=quit'])
+        '20.4:key=44', '20.5:keyup=5b', '21.4:tops=1',
+        # Keep the cursor outside the taskbar for the empty-band comparison.
+        '21.5:move=500,500', '21.7:close=My Computer', f'22.9:shot={cleared}', '23.2:menu=quit'])
     for i, frame in enumerate(snapshots(log, 10)):
         folders = [w for w in frame['windows'] if w['class'] == 'CabinetWClass' and w['visible']]
         if len(folders) != (2 if i < 7 else 1):
@@ -76,7 +82,18 @@ def tasks(host, machine):
             foreground(frame, 'WorkerW')
         else:
             foreground(frame, 'CabinetWClass', 'My Documents' if i in (0, 2, 4, 6) else 'My Computer')
-    print('PASS XP task buttons, minimize/restore, Alt+Tab, reverse, close and Show Desktop', flush=True)
+    # A blank button can still activate its window. Verify the installed
+    # v6 toolbar also paints its icon, label and active state, then erases
+    # both buttons when the last window closes.
+    bar, = children(log, 'MSTaskSwWClass', 'Running Applications')
+    if task_color(hidden, bar) <= max(task_color(active, bar), task_color(restored, bar)):
+        raise AssertionError('The active task should appear pressed')
+    x, y = bar[:2]
+    area = (x + 4, y + 4, x + 312, y + 22)
+    with Image.open(empty) as before, Image.open(cleared) as after:
+        if ImageChops.difference(before.crop(area), after.crop(area)).getbbox():
+            raise AssertionError('Closed applications left stale task buttons')
+    print('PASS XP task button colors and labels, minimize/restore, Alt+Tab, close and Show Desktop', flush=True)
 
 
 def chooser(host, machine):
@@ -147,18 +164,34 @@ def panel_clock(host, machine):
     # Select by the applet's installed label so other Control Panel entries
     # can come and go without changing the action under test.
     log = desktop(host, machine, [
-        '2.7:click=22,752', '3.8:click=236,482', '5:wait=CabinetWClass|Control Panel',
-        '6.8:tops=2', '7.6:key=24', '7.9:type=Date and Time', '9.1:key=0d',
+        '2.7:click=22,752', f'3.8:click={start_item("Control Panel")}', '5:wait=CabinetWClass|Control Panel',
+        '7.6:key=24', '7.9:type=Date and Time', '8.8:tops=2', '9.1:key=0d',
         '10:wait=#32770|Date and Time Properties', '12:tops=2', '12.4:key=1b',
-        '13.2:tops=1', '13.6:menu=quit'])
-    panel, clock_sheet, restored = snapshots(log, 3)
-    foreground(panel, 'CabinetWClass', 'Control Panel')
-    foreground(clock_sheet, '#32770', 'Date and Time Properties')
-    foreground(restored, 'CabinetWClass', 'Control Panel')
-    if (panel['foreground'] != restored['foreground'] or 'class=ClockWndMain' not in log
+        # Enter must reopen the selected applet without a click or new selection.
+        '13.6:tops=2', '14:key=0d', '16.5:tops=2', '16.9:key=1b', '18.2:tops=2',
+        '18.6:key=24', '18.9:type=Add or Remove Programs', '20.2:key=0d',
+        '22.9:tops=2', '23.3:close=Add or Remove Programs', '24.8:tops=2', '25.2:menu=quit'])
+    frames = snapshots(log, 7)
+    for i in (1, 3):
+        foreground(frames[i], '#32770', 'Date and Time Properties')
+    foreground(frames[5], 'NativeHWNDHost', 'Add or Remove Programs')
+    if ('class=ClockWndMain' not in log
             or r'dll mapped c:\windows\system32\timedate.cpl ' not in log.lower()):
         raise AssertionError('Control Panel did not run the installed XP clock')
-    print('PASS Control Panel > Date and Time, then Escape to the original panel', flush=True)
+    # An active frame with no focused child cannot accept the next key.
+    # In the DirectUI view, the list is under an invisible notification
+    # sink. Match its actual focus handle even when its parent is hidden.
+    pieces = log.split('NEO98 HOST tops ')[1:]
+    focus = re.findall(r'^NEO98 HOST tops .*?focus=(\w+)', log, re.M)
+    if len(focus) != len(frames):
+        raise AssertionError('Missing Control Panel focus checkpoint')
+    for i in (0, 2, 4, 6):
+        foreground(frames[i], 'CabinetWClass', 'Control Panel')
+        if frames[i]['foreground'] != frames[0]['foreground'] or focus[i] != focus[0] or not re.search(
+                rf'^NEO98 HOST child id={focus[i]} .* class=SysListView32 ', pieces[i], re.M):
+            raise AssertionError('An applet did not return keyboard focus to the original folder list')
+    print('PASS Date and Time, Escape, Enter to reopen and keyboard launch of Add or Remove Programs',
+          flush=True)
 
 
 def tray_demo(machine):

@@ -2,8 +2,44 @@
 // Exercise XP common controls' drawing paths without a Windows installation.
 #include "gdi.h"
 #include "gdi_alpha.h"
+#include "gdi_world.h"
 #include <cassert>
 #include <cstdio>
+#include <limits>
+
+static void task_pane_translation()
+{
+    using namespace Gdi;
+    const auto before = LiveObjects();
+    const auto dc = CreateCompatibleDC();
+    WorldTransform move{1,0,0,1,12,-3}, current{};
+    assert(dc && !ModifyWorldTransform(dc,move,4));
+    assert(SetGraphicsMode(dc,2)==1 && SaveDC(dc)==1);
+    assert(SetViewportOrgEx(dc,3,7) && ModifyWorldTransform(dc,move,4));
+    assert(!SetGraphicsMode(dc,1));
+    RECT item{7,1,15,9};
+    assert(DeviceRect(dc,item));
+    assert(item.left==22 && item.top==5 && item.right==30 && item.bottom==13);
+    assert(LogicalRect(dc,item));
+    assert(item.left==7 && item.top==1 && item.right==15 && item.bottom==9);
+    assert(ModifyWorldTransform(dc,move,2) && ModifyWorldTransform(dc,move,3));
+    assert(GetWorldTransform(dc,current) && current.x==36 && current.y==-9);
+    move.x = std::numeric_limits<float>::quiet_NaN();
+    assert(!ModifyWorldTransform(dc,move,4));
+    move.x = 0.5f;
+    assert(!ModifyWorldTransform(dc,move,3));
+    move.x = 32767;
+    assert(!ModifyWorldTransform(dc,move,2));
+    move.xy = 1;
+    assert(!ModifyWorldTransform(dc,move,4));
+    assert(GetWorldTransform(dc,current) && current.x==36 && current.y==-9);
+    assert(ModifyWorldTransform(dc,{},1) && SetGraphicsMode(dc,1)==2);
+    assert(RestoreDC(dc,-1) && SetGraphicsMode(dc,1)==2);
+    assert(GetWorldTransform(dc,current) && !current.x && !current.y);
+    assert(DeviceRect(dc,item) && item.left==7 && item.top==1);
+    assert(DeleteDC(dc) && LiveObjects()==before);
+    puts("PASS XP task pane world origin, inverse, invalid transforms and saved DC");
+}
 
 static void alpha_blend()
 {
@@ -67,6 +103,7 @@ int main()
     assert(first && second);
     const auto baseline = Gdi::LiveObjects();
     alpha_blend(); // Compare after the DC stock objects have been initialized.
+    task_pane_translation();
     for (unsigned i = 0; i < 128; ++i) {
         const auto font = Gdi::CreateFontMemory(glyph, sizeof glyph);
         assert(font && !Gdi::DeferFontDeletion(font));

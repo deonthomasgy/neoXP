@@ -486,8 +486,10 @@ unsigned Application::GdiApi(ApiName name, const unsigned *a)
             if (object.handle == a[0] && object.kind == 2)
             {
                 const bool result = Gdi::DeleteDC(a[0]);
-                if (result)
+                if (result) {
+                    if (XpLuna::tasks.buffer_dc == a[0]) XpLuna::tasks.buffer_dc = 0;
                     object = {};
+                }
                 return result;
             }
         return 0;
@@ -708,7 +710,7 @@ unsigned Application::GdiApi(ApiName name, const unsigned *a)
 
     API(PatBlt)
         if (a[5] == 0x00f00021 && XpLuna::Tasks(a[0]) &&
-            XpLuna::tasks.ClassicFill(User::WindowFromDC(a[0]),a[0],int(a[1]),int(a[2]),int(a[3]),int(a[4])))
+            XpLuna::tasks.ClassicFill(XpLuna::TaskWindow(a[0]),a[0],int(a[1]),int(a[2]),int(a[3]),int(a[4])))
             return 1; // PATCOPY would cover the active XP button with a gray pattern.
         drawn = Gdi::PatBlt(a[0], int(a[1]), int(a[2]), int(a[3]), int(a[4]), a[5]);
         break;
@@ -775,7 +777,7 @@ unsigned Application::GdiApi(ApiName name, const unsigned *a)
         const bool tasks = XpLuna::Tasks(a[0]);
         if (tasks && extended && !length && a[4] && (a[3]&2) &&
             LunaPart(a[0],XpLuna::TaskButton,rect)) {
-            XpLuna::tasks.Button(User::WindowFromDC(a[0]),rect.right);
+            XpLuna::tasks.Button(XpLuna::TaskWindow(a[0]),rect.right);
             drawn = true;
             break;
         }

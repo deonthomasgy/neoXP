@@ -78,27 +78,34 @@
         return result;
     }
     API_CASE("TransparentBlt") {
-        // XP ThemeUI paints its monitor frame without scaling. Copy the
-        // opaque spans and leave the destination untouched under the key.
-        const unsigned width = a[3], height = a[4];
-        if (width != a[8] || height != a[9] || a[0] == a[5]) { last_error = 120; return 0; }
-        if (!width || !height || width > 4096 || height > 4096 ||
-            int(a[1]) > 0x7fffffff-int(width) || int(a[2]) > 0x7fffffff-int(height) ||
-            int(a[6]) > 0x7fffffff-int(width) || int(a[7]) > 0x7fffffff-int(height)) {
+        // XP DirectUI stretches the shellstyle header in strips. Sample
+        // the source before applying the colour key, then copy consecutive
+        // opaque pixels together through the DC's normal mapping and clip.
+        const unsigned width = a[3], height = a[4], sw = a[8], sh = a[9];
+        if (a[0] == a[5]) { last_error = 120; return 0; }
+        if (!width || !height || !sw || !sh || width > 4096 || height > 4096 ||
+            sw > 4096 || sh > 4096 || int(a[1]) > 0x7fffffff-int(width) ||
+            int(a[2]) > 0x7fffffff-int(height) || int(a[6]) > 0x7fffffff-int(sw) ||
+            int(a[7]) > 0x7fffffff-int(sh)) {
             last_error = 87;
             return 0;
         }
         for (unsigned row = 0; row < height; ++row) {
-            unsigned first = 0;
+            const int y = int(a[7]) + int(row*sh/height);
+            unsigned first = 0, source = 0;
             for (unsigned i = 0; i <= width; ++i) {
+                const unsigned x = i*sw/width;
+                bool opaque = false;
                 if (i < width) {
-                    const auto pixel = Gdi::GetPixel(a[5], int(a[6])+int(i), int(a[7])+int(row));
+                    const auto pixel = Gdi::GetPixel(a[5],int(a[6])+int(x),y);
                     if (pixel == ~0u) return 0;
-                    if (pixel != a[10]) continue;
+                    opaque = pixel != a[10];
                 }
+                if (opaque && first < i && x == source+i-first) continue;
                 if (i > first && !Gdi::BitBlt(a[0],int(a[1])+int(first),int(a[2])+int(row),i-first,1,
-                                               a[5],int(a[6])+int(first),int(a[7])+int(row),0xcc0020)) return 0;
-                first = i+1;
+                                               a[5],int(a[6])+int(source),y,0xcc0020)) return 0;
+                first = opaque ? i : i+1;
+                source = x;
             }
         }
         User::DrawingChanged(a[0]);

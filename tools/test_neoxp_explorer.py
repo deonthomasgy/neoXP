@@ -17,7 +17,28 @@ def children(log, klass, title=''):
     return sorted(tuple(map(int, frame)) for frame in re.findall(pattern, log, re.M))
 
 
-def panel_layout(log, shot):
+PINS = ('Calculator', 'Minesweeper', 'Pinball', 'Notepad')
+PLACES = ('My Documents', 'Recent Documents', 'My Pictures', 'My Music', 'My Computer',
+          'Control Panel', 'Printers and Faxes', 'Help and Support', 'Search', 'Run')
+
+
+def tile_center(row, places):
+    # SP3's Luna Start panel groups Places after My Computer and Printers.
+    # v6 tiles have 36/26 pixels of content and four pixels between rows.
+    if places:
+        return 13 + 30 * row + 8 * ((row >= 5) + (row >= 7))
+    return 18 + 40 * row
+
+
+def start_item(name, bounds=None):
+    """Center a click on a standalone Luna tile. Default to the 1024x768 fixture."""
+    places = name in PLACES
+    row = (PLACES if places else PINS).index(name)
+    x, y = bounds[:2] if bounds else (196 if places else 8, 349)
+    return f'{x+55},{y+tile_center(row, places)}'
+
+
+def panel_layout(log, shot, *, tiles=False):
     from PIL import Image
 
     if 'class=DV2ControlHost title=Start Menu' not in log:
@@ -32,21 +53,54 @@ def panel_layout(log, shot):
         if len(matches) != 1:
             raise AssertionError('Missing Start menu list view')
         lists.append(matches[0])
-    # The guest's lists have 32 and 24 pixel icons, separated by one pixel.
     # A missing icon and repeated generic placeholders both fail this check.
+    # The legacy report view keeps just one pixel between rows.
     with Image.open(shot) as image:
-        for (x, y, _, bottom), size, count in zip(lists, (32, 24), (4, 10)):
-            if y + (size + 1) * count > bottom:
-                raise AssertionError('A Start menu list was clipped')
+        for (x, y, right, bottom), size, count in zip(lists, (32, 24), (len(PINS), len(PLACES))):
+            places = size == 24
             rows = set()
             for i in range(count):
-                row = tuple(image.getpixel((x + u, y + i * (size + 1) + v))[:3]
+                top = y + (tile_center(i, places) - size // 2 if tiles else i * (size + 1))
+                if top + size > bottom:
+                    raise AssertionError('A Start menu list was clipped')
+                if tiles:
+                    # A report view can leave the Luna blue margin visible
+                    # while clearing every row itself to white.
+                    label = image.crop((x + 40, top, right - 2, top + size)).convert('RGB')
+                    colors = {rgb: n for n, rgb in label.getcolors(label.width * size)}
+                    background = (211, 229, 250) if places else (255, 255, 255)
+                    ink = (10, 36, 106) if places else (55, 55, 56)
+                    if colors.get(background, 0) < label.width * size // 2 or colors.get(ink, 0) < 16:
+                        raise AssertionError(f'Missing Luna background or text on Start row {i + 1}')
+                row = tuple(image.getpixel((x + u, top + v))[:3]
                             for v in range(1, size) for u in range(1, size))
                 if len(set(row)) < 12 or row in rows:
                     raise AssertionError(f'Missing or repeated Start menu icon on row {i + 1}')
                 rows.add(row)
     return (lists[0], lists[1], children(log, 'Button', 'All &Programs')[0],
             children(log, 'MSTaskSwWClass', 'Running Applications')[0])
+
+
+def check_tile_hover(menu, hover, bounds, row, *, places):
+    from PIL import Image
+
+    x, top, right, _ = bounds
+    size = 24 if places else 32
+    y = top + tile_center(row, places) - size // 2
+    with Image.open(menu) as before, Image.open(hover) as after:
+        # Changing the background must leave the opaque icon interior
+        # intact. A spurious alpha channel tints it with the highlight.
+        icon = (x + 4, y, x + 4 + size, y + size)
+        idle, hot = (image.crop(icon).convert('RGB') for image in (before, after))
+        stable = sum(idle.getpixel((u, v)) == hot.getpixel((u, v))
+                     for u in range(size) for v in range(size))
+        blue = (49, 106, 197)
+        if stable < size * size // 4 or after.getpixel((x + 2, y + size // 2))[:3] != blue:
+            raise AssertionError('Start menu hover lost the icon or its highlight')
+        label = after.crop((x + 40, y, right - 2, y + size)).convert('RGB')
+        colors = {rgb: n for n, rgb in label.getcolors(label.width * size)}
+        if colors.get(blue, 0) < label.width * size // 2 or colors.get((255, 255, 255), 0) < 32:
+            raise AssertionError('Missing white-on-blue Start selection')
 
 
 def task_color(shot, taskbar):

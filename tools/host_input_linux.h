@@ -4,6 +4,7 @@
 #include "linux_session.h"
 #include "../src/usb_keys.h"
 #include "host_menu_linux.h"
+#include "host_input_anchor.h"
 #include "guest_screen_scale.h"
 #include "host_savestate.h"
 #include <algorithm>
@@ -74,6 +75,7 @@ class Script
     }
     static unsigned Find(const std::string &name)
     {
+        if (!name.empty() && name.front() == '/') return HostInput::ChildAnchor(name);
         if (const auto bar = name.find('|'); bar != std::string::npos)
         {
             const std::string klass = name.substr(0, bar), title = name.substr(bar + 1);
@@ -540,9 +542,12 @@ class Script
                 // move= between them keeps the button held. press= and
                 // release= are the left button of the host's mouse, which
                 // the Linux host hands to the guest the same way.
-                if (step.action != "move") held = step.action == "down" || step.action == "press" ? 1 : 0;
                 int x = 0, y = 0;
-                if (!Anchor(step, x, y)) Say("NEO98 HOST input %s: no window %s\n", step.action.c_str(), step.anchor.c_str());
+                if (!Anchor(step, x, y)) {
+                    Say("NEO98 HOST input %s: no window %s\n", step.action.c_str(), step.anchor.c_str());
+                    if (!step.anchor.empty() && step.anchor.front() == '/') continue;
+                }
+                if (step.action != "move") held = step.action == "down" || step.action == "press" ? 1 : 0;
                 const int canvas_x = x, canvas_y = y;
                 CanvasToGuest(x, y);
                 app.MouseButtons(x, y, held);
@@ -553,7 +558,10 @@ class Script
                 const unsigned button = step.action == "rclick" ? 2 : 1;
                 const unsigned presses = step.action == "dblclick" ? 2 : step.action == "move" ? 0 : 1;
                 int x = 0, y = 0;
-                if (!Anchor(step, x, y)) Say("NEO98 HOST input %s: no window %s\n", step.action.c_str(), step.anchor.c_str());
+                if (!Anchor(step, x, y)) {
+                    Say("NEO98 HOST input %s: no window %s\n", step.action.c_str(), step.anchor.c_str());
+                    if (!step.anchor.empty() && step.anchor.front() == '/') continue;
+                }
                 const int canvas_x = x, canvas_y = y;
                 CanvasToGuest(x, y);
                 app.MouseButtons(x, y, 0);

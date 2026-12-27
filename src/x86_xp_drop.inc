@@ -39,7 +39,7 @@
             }
             if (!add) return 0x80040100;
             if (!XpLuna::Class(hwnd,"Progman") && !XpLuna::Class(hwnd,"SHELLDLL_DefView") &&
-                !(XpLuna::Class(hwnd,"SysListView32") && XpLuna::Class(User::Parent(hwnd),"SHELLDLL_DefView")))
+                !XpLuna::ListDefView(hwnd))
                 return 0x80004001;
             if (!empty) return 0x8007000e;
             const unsigned retain=method(a[1],1);
@@ -107,7 +107,7 @@
             const unsigned folder = destination ? XpShell::DesktopFolder(item[8],read) : 0;
             return folder==5 || folder==10 ? item[8] : 0u;
         };
-        const unsigned frame = User::Parent(User::Parent(list));
+        const unsigned frame = User::Parent(XpLuna::ListDefView(list));
         const bool desk = XpLuna::Class(frame,"Progman");
         const unsigned get = desk ? ModuleProcedure(FindModule("SHELL32.DLL"),"SHGetDesktopFolder",0) : 0;
         const unsigned desktop = get && !Call(get,&mem,1) ? Read32(mem) : 0;
@@ -147,7 +147,7 @@
             result = deliver(object,data,keys,a[4],a[5]);
             release(object);
         } else if (data && !pending.window && User::WindowProcess(dest)==process_id) {
-            const unsigned parent = User::Parent(dest);
+            const unsigned parent = XpLuna::ListDefView(dest);
             const unsigned window = registered(dest) ? dest : registered(parent) ? parent : User::Parent(parent);
             const unsigned save[] = {mem,data,mem+16};
             const unsigned object = registered(window);

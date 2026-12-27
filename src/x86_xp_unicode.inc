@@ -129,6 +129,17 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         if (!narrow(a[0]) || !narrow(a[1])) return false;
         ansi = API_IS(name, "lstrcmpW") ? "lstrcmpA" : "lstrcmpiA";
         break;
+    // XP's DUSER registers gadget classes in the process-local atom table.
+    // Keep their names and reference counts shared with DeleteAtom.
+    API_CASE("AddAtomW")
+    API_CASE("FindAtomW")
+    API_CASE("GetAtomNameW")
+        if (!XpRuntime::standalone || (strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
+            (!XpCompat::Launcher(modules[0].path) || FindModule(XpCompat::AppWiz)==ModuleCapacity))) return false;
+        if (API_IS(name,"GetAtomNameW")) return textOut("GetAtomNameA", 1, 2);
+        if (!narrow(a[0], true, ~0u, true)) return false;
+        ansi = API_IS(name,"AddAtomW") ? "AddAtomA" : "FindAtomA";
+        break;
     API_CASE("CreateEventW")
         if (!narrow(a[3])) return false;
         ansi = "CreateEventA";
@@ -553,8 +564,18 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         ansi = "RegisterWindowMessageA";
         break;
     API_CASE("PostMessageW") ansi = "PostMessageA"; break;
-    API_CASE("GetMessageW") ansi = "GetMessageA"; break;
-    API_CASE("PeekMessageW") ansi = "PeekMessageA"; break;
+    API_CASE("GetMessageW")
+    API_CASE("PeekMessageW") {
+        const bool get = API_IS(name,"GetMessageW");
+        const unsigned peek = threads[current_thread].xp_pump.peek;
+        if (XpRuntime::standalone && peek) {
+            const unsigned request[] = {a[0],a[1],a[2],a[3],get ? 1u : a[4],get};
+            result = Call(peek,request,6);
+            return true;
+        }
+        ansi = get ? "GetMessageA" : "PeekMessageA";
+        break;
+    }
     API_CASE("DispatchMessageW") ansi = "DispatchMessageA"; break;
     API_CASE("TranslateAcceleratorW") ansi = "TranslateAcceleratorA"; break;
     API_CASE("IsDialogMessageW") ansi = "IsDialogMessageA"; break;

@@ -640,6 +640,22 @@ class Import
                         else
                             PutText(0,Text(entry.path),entry.name,Text(entry.text));
                     }
+                    for (unsigned i=0; i<input.nt->program_count; ++i) {
+                        const auto &program = input.nt->programs[i];
+                        const auto path = builder.Join(Text("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"),
+                                                       Text(program.key));
+                        PutText(0,path,"DisplayName",Text(program.name));
+                        if (program.publisher[0]) PutText(0,path,"Publisher",Text(program.publisher));
+                        if (program.version[0]) PutText(0,path,"DisplayVersion",Text(program.version));
+                        if (program.size_kb) Put(0,path,Text("EstimatedSize"),4,
+                            {reinterpret_cast<const char *>(&program.size_kb),4});
+                        // XP skips records without this value. Keep it
+                        // empty and disable the three maintenance actions.
+                        PutText(0,path,"UninstallString",Text(""));
+                        Put(0,path,Text("NoRemove"),4,{"\1\0\0\0",4});
+                        Put(0,path,Text("NoModify"),4,{"\1\0\0\0",4});
+                        Put(0,path,Text("NoRepair"),4,{"\1\0\0\0",4});
+                    }
                 }
                 if (input.nt->display) {
                     for (const char *id : XpDisplay::classes) {
@@ -1251,9 +1267,9 @@ class Import
         // Leave two recent-program rows below the four pinned links on
         // an unused profile. Explorer still honours later user changes.
         const auto advanced = Text(".DEFAULT\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced");
-        // Standalone XP uses Explorer's built-in classic folder view.
-        // Its optional task pane requires DirectUI's gadget service.
-        if (nt_only) Put(1, advanced, Text("WebView"), 4, {"\x00\x00\x00\x00", 4});
+        // XP shows common folder tasks on new profiles. The user journal
+        // replays the saved choice, including the classic view, afterwards.
+        if (nt_only) Put(1, advanced, Text("WebView"), 4, {"\x01\x00\x00\x00", 4});
         Put(1, advanced, Text("Start_MinMFU"), 4, {"\x02\x00\x00\x00", 4});
         Put(1, advanced, Text("Start_ShowRun"), 4, {"\x01\x00\x00\x00", 4});
         Put(1, advanced, Text("Start_ShowSearch"), 4, {"\x01\x00\x00\x00", 4});

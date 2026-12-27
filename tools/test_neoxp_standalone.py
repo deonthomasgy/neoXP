@@ -8,9 +8,29 @@ import tempfile
 
 from host_window_lists import tops, window
 from test_neoxp_apps import ROOT, hive_digests
-from test_neoxp_desktop import COMCTL_V6, check_wallpaper, clone_xp_desktop, run_desktop
-from test_neoxp_explorer import panel_layout
+from test_neoxp_desktop import COMCTL_V6, FOLDER_VIEW, check_wallpaper, clone_xp_desktop, run_desktop
+from test_neoxp_explorer import check_tile_hover, panel_layout, start_item, tile_center
 from test_neoxp_launch import EXPLORER
+
+
+def check_recent_arrow(menu, hover, places):
+    from PIL import Image
+
+    # The wrong font draws an ordinary digit 8 in this cell. A submenu
+    # arrow has a solid left edge and tapers symmetrically to the right.
+    _, top, right, _ = places
+    center = top + tile_center(1, True)
+    for shot, ink in ((menu, (10, 36, 106)), (hover, (255, 255, 255))):
+        with Image.open(shot) as image:
+            rows = [[x for x in range(right - 14, right - 2) if image.getpixel((x, y))[:3] == ink]
+                    for y in range(center - 6, center + 7)]
+        rows = [r for r in rows if r]
+        if len(rows) < 5 or len(rows) % 2 == 0:
+            raise AssertionError('Missing Recent Documents submenu arrow')
+        left = rows[0][0]
+        for i, row in enumerate(rows):
+            if row != list(range(left, left + min(i + 1, len(rows) - i))):
+                raise AssertionError('Recent Documents did not show a solid right-pointing arrow')
 
 
 def exercise(root, host):
@@ -40,15 +60,25 @@ def exercise(root, host):
                 raise AssertionError('Explorer did not load the XP SP3 version 6 common controls')
             return log
 
+        pin, place, recent = (machine / (name + '.bmp') for name in ('pin', 'place', 'recent'))
         log = run(f'2.5:shot={desk}', '3:click=22,752', '3.2:wait=DV2ControlHost|Start Menu',
-                  '4:tops=2', f'4.3:shot={menu}', '5:menu=quit')
+                  '4:tops=2', f'4.3:shot={menu}', f'4.5:move={start_item("Calculator")}',
+                  f'4.7:shot={pin}', f'4.9:move={start_item("My Computer")}',
+                  f'5.1:shot={place}', f'5.3:move={start_item("Recent Documents")}',
+                  f'5.5:shot={recent}', '6.4:tops=1', '6.7:menu=quit')
         check_wallpaper(desk, drive / 'WINDOWS/Web/Wallpaper/Bliss.bmp')
-        pins, places, programs, _ = panel_layout(log, menu)
-        print('PASS XP-only Explorer, XP shell libraries, wallpaper, two columns and 14 Start icons', flush=True)
-        for row, klass, title in ((0, 'SciCalc', 'Calculator'), (1, 'Minesweeper', 'Minesweeper'),
-                                  (3, 'Notepad', 'Untitled - Notepad')):
+        pins, places, programs, _ = panel_layout(log, menu, tiles=True)
+        check_tile_hover(menu, pin, pins, 0, places=False)
+        check_tile_hover(menu, place, places, 4, places=True)
+        check_recent_arrow(menu, recent, places)
+        if not any(w['visible'] and w['class'] == 'BaseBar' for w in tops(log)[-1]['windows']):
+            raise AssertionError('Recent Documents hover did not open a submenu')
+        print('PASS XP-only Explorer, wallpaper, 14 Start icons, hover colors and submenu arrow', flush=True)
+        for pin, klass, title in (('Calculator', 'SciCalc', 'Calculator'),
+                                  ('Minesweeper', 'Minesweeper', 'Minesweeper'),
+                                  ('Notepad', 'Notepad', 'Untitled - Notepad')):
             log = run('2.5:click=22,752', '3:wait=DV2ControlHost|Start Menu',
-                      f'3.6:click={pins[0]+55},{pins[1]+row*33+16}', f'4:wait={klass}|{title}',
+                      f'3.6:click={start_item(pin, pins)}', f'4:wait={klass}|{title}',
                       '5:tops=1', '6:menu=quit')
             frame = tops(log)[-1]
             if not (window(frame, klass) or {}).get('visible') or (window(frame, 'DV2ControlHost') or {}).get('visible'):
@@ -74,7 +104,7 @@ def exercise(root, host):
         # Explorer hosts the actual Run dialog. A rejected command returns
         # focus to its edit control, and Enter must launch exactly once.
         log = run('2.5:click=22,752', '3:wait=DV2ControlHost|Start Menu',
-                  f'3.7:click={places[0]+40},{places[1]+9*25+12}', '4.7:wait=#32770|Run',
+                  f'3.7:click={start_item("Run", places)}', '4.7:wait=#32770|Run',
                   '5.5:type=unknown', '5.9:key=0d', '6.5:wait=#32770|unknown',
                   '7:tops=1', '7.6:key=0d', '8.1:tops=1', '8.6:type=calc', '9.1:key=0d',
                   '10:wait=SciCalc|Calculator', '10.4:tops=1', '11:menu=quit')
@@ -102,9 +132,9 @@ def exercise(root, host):
             raise AssertionError('XP WINVER did not open and dismiss About Windows')
         print('PASS standalone Run > winver and XP About Windows', flush=True)
         log = run('2.5:click=22,752', '3:wait=DV2ControlHost|Start Menu',
-                  f'3.7:click={places[0]+40},{places[1]+4*25+12}',
+                  f'3.7:click={start_item("My Computer", places)}',
                   '4.3:wait=CabinetWClass|My Computer', '5.3:tops=1',
-                  '6.2:dblclick=73,190', '7:wait=CabinetWClass|neoXP (C:)',
+                  f'6.2:dblclick=42,49{FOLDER_VIEW}', '7:wait=CabinetWClass|neoXP (C:)',
                   '8:tops=1', '9:menu=quit')
         for frame, title in zip(tops(log), ('My Computer','neoXP (C:)'), strict=True):
             if not any(w['visible'] and w['class'] == 'CabinetWClass' and w['title'] == title

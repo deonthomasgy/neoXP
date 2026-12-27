@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Exercise the REGF reader with a small synthetic hive, no Windows files.
 #include "host_xp_registry.h"
+#include "../src/registry_hives.h"
 #include <cassert>
 #include <initializer_list>
 #include <string>
@@ -125,7 +126,14 @@ void software() {
     auto fileLinks = f.key("shellex",{
         f.key("{000214F9-0000-0000-C000-000000000046}",{},{f.string("",link)}),
         f.key("{000214EE-0000-0000-C000-000000000046}",{},{f.string("","other")})});
+    constexpr char viewer[] = "rundll32.exe C:\\WINDOWS\\system32\\shimgvw.dll,ImageView_Fullscreen %1";
     auto classes = f.key("Classes",{
+        f.key(".jpg",{},{f.string("","jpegfile")}),
+        association("jpegfile","open",viewer),
+        f.key(".png",{},{f.string("","pngfile")}),
+        association("pngfile","open","rundll32.exe C:\\Temp\\shimgvw.dll,ImageView_Fullscreen %1"),
+        f.key(".bmp",{},{f.string("","other")}),
+        association("other","open",viewer),
         f.key("CLSID",{cmd,f.key(link,{ext}),history}),
         f.key(".lnk",{fileLinks}),
         f.key("lnkfile",{f.key("shellex",{menu})}),
@@ -197,6 +205,14 @@ void software() {
         }
     }
     assert(markers == 2 && locations == 1 && policies == 2);
+    constexpr char imagePath[] = "Software\\Classes\\jpegfile\\shell\\open\\command";
+    assert(!shell(imagePath) && !shell("Software\\Classes\\.jpg"));
+    p.shell_count = 0;
+    ShellDefaults(Hive(f.file),p,true);
+    assert(shell(imagePath) && !strcmp(shell(imagePath),viewer));
+    assert(shell("Software\\Classes\\.jpg") && !strcmp(shell("Software\\Classes\\.jpg"),"jpegfile"));
+    assert(!shell("Software\\Classes\\pngfile\\shell\\open\\command"));
+    assert(!shell("Software\\Classes\\.bmp") && !shell("Software\\Classes\\other\\shell\\open\\command"));
     const unsigned data = View{f.file.data(),unsigned(f.file.size())}.dword(Fixture::body(version)+8);
     f.put(Fixture::body(data),'6',2);
     XpNt::Profile other{};
@@ -250,6 +266,54 @@ void folderOptions() {
     const auto start=p.shell_count;
     ShellDefaults(Hive(f.file),p,false);
     assert(p.shell_count==start+3); // No room for another complete checkbox.
+}
+
+void installedPrograms() {
+    Fixture f;
+    const auto name = f.string("DisplayName","Fixture Program");
+    const auto remove = f.string("UninstallString","unused.exe",2);
+    auto entry = f.key("Example",{},{
+        name,remove,f.string("DisplayVersion","1.25"),f.string("Publisher","Fixture"),
+        f.number("EstimatedSize",256),f.string("ModifyPath","ignored.exe"),
+        f.string("DisplayIcon","unused.exe,1"),f.string("ProductID","ignored")},"li",true);
+    auto list = f.key("Uninstall",{
+        entry,f.key("Hidden",{},{name,remove,f.number("SystemComponent",1)}),
+        f.key("No display",{},{remove}),f.key("No command",{},{name}),
+        f.key("Parent\\Child",{},{name,remove}),f.key("Empty",{},{f.string("DisplayName",""),remove}),
+        f.key("Indirect",{},{f.string("DisplayName","@other.dll,-1"),remove})});
+    auto version = f.key("CurrentVersion",{list});
+    f.root(f.key("ROOT",{f.key("Microsoft",{f.key("Windows",{version})})}));
+    XpNt::Profile p{};
+    InstalledPrograms(Hive(f.file),p);
+    assert(p.program_count==1);
+    const auto &item = p.programs[0];
+    assert(!strcmp(item.key,"Example") && !strcmp(item.name,"Fixture Program") &&
+           !strcmp(item.version,"1.25") && !strcmp(item.publisher,"Fixture") && item.size_kb==256);
+    // Inspect the final projection too. The program is visible but has
+    // no installer command or other actionable registration.
+    using namespace Registry::HiveImport;
+    Arena storage;
+    Import guest(storage);
+    Import::Input input;
+    input.xp_profile = true;
+    input.nt = &p;
+    assert(!guest.Run(input));
+    unsigned fields = 0;
+    for (unsigned i=0; i<guest.made.count; ++i) {
+        const auto &key = guest.made[i];
+        if (!SameFolded(key.path,Text("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Example"))) continue;
+        assert(!key.hive);
+        for (unsigned v=guest.keys[key.selected].first; v!=None; v=guest.values[v].next) {
+            const auto &value = guest.values[v];
+            const std::string field(value.name.p,value.name.n);
+            if (field=="UninstallString") assert(value.type==1 && !value.size);
+            else if (field=="NoRemove" || field=="NoModify" || field=="NoRepair")
+                assert(value.type==4 && value.size==4 && !memcmp(value.data,"\1\0\0\0",4));
+            else assert(field=="DisplayName" || field=="DisplayVersion" || field=="Publisher" || field=="EstimatedSize");
+            ++fields;
+        }
+    }
+    assert(fields==8);
 }
 
 void systemHive() {
@@ -351,6 +415,7 @@ void invalidData() {
 int main() {
     software();
     folderOptions();
+    installedPrograms();
     systemHive();
     sessionSounds();
     invalidData();

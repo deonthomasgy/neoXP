@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "x86_app.h"
 #include "xp_runtime.h"
+#include "xp_display.h"
 #include "user_settings.h"
 #include <string.h>
 #include <stdlib.h>
@@ -872,11 +873,11 @@ unsigned Application::CopyImageApi(const unsigned *a)
 // image. The 16-bit worker at USER and hands 15de the bits of
 // the locked icon resource; NEO98 keeps decoded pixels instead, so the bits are
 // packed here. Rows go bottom up, which is what a positive DIB height means.
-static unsigned char *pack_icon_dib(const WinImage::Image &image, bool mask, unsigned &bytes)
+static unsigned char *pack_icon_dib(const WinImage::Image &image, bool rgbx, unsigned &bytes)
 {
-  const unsigned bpp = mask ? 1u : 24u, colors = mask ? 2u : 0u;
+  const unsigned bpp = rgbx ? 32u : 24u;
   const unsigned pitch = ((image.width * bpp + 31) / 32) * 4;
-  const unsigned header = 40 + colors * 4;
+  const unsigned header = 40;
   bytes = header + pitch * image.height;
   auto *dib = static_cast<unsigned char *>(calloc(bytes, 1));
   if (!dib)
@@ -890,14 +891,12 @@ static unsigned char *pack_icon_dib(const WinImage::Image &image, bool mask, uns
   dib[12] = 1;                                   // one plane, as the original requires
   dib[14] = (unsigned char)bpp;
   put32(20, pitch * image.height);
-  if (mask) { put32(44, 0x00ffffff); }           // index 0 black, index 1 white
   for (unsigned y = 0; y < image.height; ++y) {
-    auto *row = dib + header + (image.height - 1 - y) * pitch;
-    for (unsigned x = 0; x < image.width; ++x) {
-      const unsigned value = mask ? image.mask[y * image.width + x]
-                                  : image.color[y * image.width + x];
-      if (mask) { if (value) row[x / 8] |= (unsigned char)(128 >> (x & 7)); }
-      else { row[x * 3] = value; row[x * 3 + 1] = value >> 8; row[x * 3 + 2] = value >> 16; }
+    auto *pixel = dib + header + (image.height - 1 - y) * pitch;
+    for (unsigned x = 0; x < image.width; ++x, pixel += bpp / 8) {
+      const unsigned value = image.color[y * image.width + x];
+      pixel[0] = value; pixel[1] = value >> 8; pixel[2] = value >> 16;
+      // calloc keeps RGBX's reserved byte zero, including transparent pixels.
     }
   }
   return dib;
@@ -946,7 +945,12 @@ unsigned Application::IconInfoApi(const unsigned *a)
     return 0;
   }
   if (!monochrome) {
-    auto *color_dib = pack_icon_dib(*icon->data, false, color_bytes);
+    // The 24-to-32 DIB conversion can leave a neighbouring pixel's
+    // colour in the high byte. SP3's image lists read it as alpha and
+    // fade the icon. Supply RGBX directly so v6 uses the AND mask above.
+    const bool rgbx = XpRuntime::standalone && !icon->cursor && Gdi::DisplayDepth() == 32 &&
+                      FindModule(XpDisplay::controls) != ModuleCapacity;
+    auto *color_dib = pack_icon_dib(image, rgbx, color_bytes);
     if (color_dib) {
       info.color = OwnGdi(CreateResourceBitmap(color_dib, color_bytes), 1);
       free(color_dib);

@@ -5783,12 +5783,23 @@ unsigned Application::CallWindowProcedure(unsigned hwnd, unsigned message, unsig
     if (message >= 0xc000 && xp_compatibility && XpRuntime::standalone) {
         if (message == xp_explorer_objects.drop.message && hwnd == xp_explorer_objects.drop.window)
             return XpExplorerApi("XPDeliverDrop",arguments);
-        if (message == xp_explorer_objects.change_message && XpLuna::Class(hwnd,"SHELLDLL_DefView"))
+        if ((message == xp_explorer_objects.change_message || message == xp_explorer_objects.rename_message) &&
+            XpLuna::Class(hwnd,"SHELLDLL_DefView"))
             return XpExplorerApi("XPFolderChanged",arguments);
     }
     if (message == 0x4e && xp_compatibility && (XpLuna::enabled || XpRuntime::standalone) &&
         !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
         XpExplorerApi("XPStartNotify", arguments)) return 0;
+    // After the View page saves its options, XP broadcasts an unnamed
+    // WM_SETTINGCHANGE. Let each shell window queue its own DefView
+    // refresh so cached display names are recomputed on the owning thread.
+    if (message == 0x1a && !wp && !lp && XpRuntime::standalone && xp_compatibility &&
+        !Arm64Process() && !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
+        (XpLuna::Class(hwnd,"Progman") || XpLuna::Class(hwnd,"CabinetWClass") ||
+         XpLuna::Class(hwnd,"ExploreWClass"))) {
+        const unsigned view = User::FindWindowEx(hwnd,0,"SHELLDLL_DefView",nullptr);
+        if (view) User::PostMessage(view,0x111,0x7103,0);
+    }
     // Save the desktop arrangement through the XP view's Refresh command
     // after SHELL32 has finished sorting by name, size, type or date.
     if (message == 0x111 && wp >= 0x7602 && wp <= 0x7605 && !lp &&
@@ -8268,7 +8279,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         const bool pressed = a[2] == 10;
         const bool themed = (a[2] == 5 || pressed) && a[3] == 0x100f && XpLuna::TaskEdge(a[0],r,pressed);
         if (themed) {
-            const unsigned target = XpLuna::tasks.Edge(User::WindowFromDC(a[0]),a[0],r.left,r.top,r.right,r.bottom,pressed);
+            const unsigned target = XpLuna::tasks.Edge(XpLuna::TaskWindow(a[0]),a[0],r.left,r.top,r.right,r.bottom,pressed);
             if (target && r.right-r.left >= 24 && r.bottom-r.top >= 18)
                 User::DrawTaskIcon(target,a[0],r.left+5+pressed,(r.top+r.bottom-16)/2+pressed);
         }

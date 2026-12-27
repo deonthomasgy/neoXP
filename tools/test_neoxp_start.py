@@ -13,6 +13,7 @@ from unittest.mock import patch
 from host_window_lists import tops
 from test_neoxp_apps import ROOT, hive_digests
 from test_neoxp_desktop import run_desktop
+from test_neoxp_explorer import start_item
 from test_neoxp_launch import EXPLORER
 
 
@@ -92,7 +93,7 @@ def check(host, machine):
     log, (calc,) = run('3.8:key=27', '4.1:key=24', '4.5:key=0d', '6:tops=1', '6.6:menu=quit')
     foreground(calc, 'SciCalc', 'Calculator')
     process(log, r'C:\WINDOWS\system32\calc.exe')
-    log, (pinball,) = run('3.8:click=45,424', '6.8:tops=1', '7.4:menu=quit')
+    log, (pinball,) = run(f'3.8:click={start_item("Pinball")}', '6.8:tops=1', '7.4:menu=quit')
     foreground(pinball, '1c7c22a0-9576-11ce-bf80-444553540000')
     process(log, r'C:\Program Files\Windows NT\Pinball\PINBALL.EXE')
     print('PASS keyboard activation and Pinball pin', flush=True)
@@ -125,7 +126,7 @@ def check(host, machine):
 
     # The earlier shortcut launch already made a matching Recent .lnk.
     # Include the extension to select just the underlying text document.
-    log, (search, found, note) = run('3.8:click=236,557', '4.7:tops=2', '5:type=Launch Search Test.txt',
+    log, (search, found, note) = run(f'3.8:click={start_item("Search")}', '4.7:tops=2', '5:type=Launch Search Test.txt',
         '5.6:key=0d', '8:tops=2', '8.8:button=Open', '10.8:tops=2', '11.5:menu=quit')
     for frame in (search, found):
         foreground(frame, '#32770', 'Search Results')
@@ -140,8 +141,8 @@ def check(host, machine):
         raise AssertionError('XP did not record the opened document as a Shell Link')
     # Check the persisted MRU using Explorer after a cold restart. A menu
     # containing only the disabled Empty entry cannot reopen the document.
-    log, (history, note) = run('3.8:move=269,382', '4.9:tops=2',
-        '5.7:click=418,378', '8:tops=2', '8.9:menu=quit')
+    log, (history, note) = run(f'3.8:move={start_item("Recent Documents")}', '4.9:tops=2',
+        '5.7:click=418,388', '8:tops=2', '8.9:menu=quit')
     if len([w for w in history['windows'] if w['visible'] and w['class'] == 'BaseBar']) != 1:
         raise AssertionError('Missing Recent Documents menu')
     check_document(log, note, link=False)
@@ -149,7 +150,7 @@ def check(host, machine):
         raise AssertionError('Reopening a recent item duplicated its shortcut')
     print('PASS Recent Documents, XP shortcut persistence and reopening', flush=True)
 
-    log, (help_page, taskbar, closed) = run('3.8:click=236,532', '4.7:tops=2',
+    log, (help_page, taskbar, closed) = run(f'3.8:click={start_item("Help and Support")}', '4.7:tops=2',
         '5:key=28', '5.4:key=28', '6.4:tops=2', '7:key=1b', '7.7:tops=1', '8.2:menu=quit')
     for frame in (help_page, taskbar):
         foreground(frame, '#32770', 'Help and Support - Windows XP Tour')
@@ -158,8 +159,8 @@ def check(host, machine):
         raise AssertionError('Could not browse installed XP Tour lessons')
     print('PASS Help, local XP Tour topics, Escape and desktop focus', flush=True)
 
-    for y, title in ((507, 'Printers and Faxes'), (482, 'Control Panel')):
-        log, (cabinet, closed) = run(f'3.8:click=236,{y}', '6.8:tops=2', '7.3:keydown=12',
+    for title in ('Printers and Faxes', 'Control Panel'):
+        log, (cabinet, closed) = run(f'3.8:click={start_item(title)}', '6.8:tops=2', '7.3:keydown=12',
             '7.4:key=73', '7.5:keyup=12', '8.7:tops=1', '9.2:menu=quit')
         foreground(cabinet, 'CabinetWClass', title)
         foreground(closed, 'Progman')
@@ -167,6 +168,25 @@ def check(host, machine):
         if any(w['visible'] and w['class'] == 'CabinetWClass' for w in closed['windows']):
             raise AssertionError('Cabinet remained open after Alt+F4')
         print('PASS', title, 'and return to desktop', flush=True)
+
+
+def check_classic(host, machine):
+    # Classic uses SHELL32's Start Menu COM class, separate from DV2ControlHost.
+    steps = ['0:wait=Shell_TrayWnd', '2.7:click=22,752', '3.8:tops=2', '4.1:key=52',
+             '5.3:tops=2', '5.5:key=1b', '5.9:keydown=5b', '6.1:keyup=5b', '7.4:tops=2',
+             '7.8:key=52', '9:tops=2', '9.2:key=1b', '10.1:tops=2', '10.6:menu=quit']
+    log = run_desktop(host, machine, steps, ('--desktop', '1024x768', '--exe', EXPLORER), classic=True)
+    if 'neoXP visual style: Classic' not in log or re.search(r'exception [0-9a-f]{8}|missing import ', log, re.I):
+        raise AssertionError('Classic Start encountered a guest failure or wrong visual style')
+    clicked, first, keyboard, second, closed = tops(log)
+    for frame in (clicked, keyboard):
+        classes = [w['class'] for w in frame['windows'] if w['visible']]
+        if classes.count('BaseBar') != 1 or 'DV2ControlHost' in classes:
+            raise AssertionError('Expected a single Classic Start menu')
+    for frame in (first, second):
+        foreground(frame, '#32770', 'Run')
+    foreground(closed, 'Progman')
+    print('PASS Classic Start by click and Windows key, Run and Escape', flush=True)
 
 
 def exercise(root, host):
@@ -185,6 +205,7 @@ def exercise(root, host):
         home.mkdir()
         with patch.dict(os.environ, {'HOME': str(home)}):
             check(host, machine)
+            check_classic(host, machine)
         if hive_digests(drive) != before or (machine / 'Runtime').exists():
             raise AssertionError('The shell changed source hives or added compatibility files')
 

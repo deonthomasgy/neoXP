@@ -12,6 +12,18 @@ int main()
     char16_t text[39];
     XpShell::Format(id, text);
     assert(!std::memcmp(text, u"{01234567-89AB-CDEF-1020-304050607080}", sizeof text));
+    unsigned char value[] = "{01234567-89AB-CDEF-1020-304050607080}";
+    unsigned decoded[4] = {};
+    assert(XpShell::ParseClassValue(value,38,decoded) && !std::memcmp(decoded,id,sizeof id));
+    assert(XpShell::ParseClassValue(value,39,decoded) && !std::memcmp(decoded,id,sizeof id));
+    assert(!XpShell::ParseClassValue(nullptr,39,decoded));
+    assert(!XpShell::ParseClassValue(value,37,decoded));
+    assert(!XpShell::ParseClassValue(value,40,decoded));
+    value[38] = 'x';
+    assert(!XpShell::ParseClassValue(value,39,decoded));
+    value[20] = 0;
+    assert(!XpShell::ParseClassValue(value,38,decoded));
+    assert(!std::memcmp(decoded,id,sizeof id));
     assert(!XpShell::Server(id));
     for (unsigned i = 0; i < 39; ++i) {
         const auto saved = text[i];
@@ -24,11 +36,15 @@ int main()
     assert(!XpShell::Server(id));
     assert(XpShell::Parse(u"{00021401-0000-0000-c000-000000000046}", id));
     assert(XpShell::Server(id) == XpShell::Shell);
+    assert(XpShell::Parse(u"{4622ad11-ff23-11d0-8d34-00a0c90f2719}", id));
+    assert(XpShell::Server(id) == XpShell::Shell);
     assert(XpShell::Parse(u"{ecd4fc4d-521c-11d0-b792-00a0c90312e1}", id));
     assert(XpShell::Server(id) == XpShell::Browser);
     assert(XpShell::Parse(u"{a5e46e3a-8849-11d1-9d8c-00c04fc99d61}", id));
     assert(XpShell::Server(id) == XpShell::Web);
     assert(XpShell::Parse(u"{efa24e64-b078-11d0-89e4-00c04fc9e26e}", id));
+    assert(XpShell::Server(id) == XpShell::Web);
+    assert(XpShell::Parse(u"{43a8f463-4222-11d2-b641-006097df5bd4}", id));
     assert(XpShell::Server(id) == XpShell::Web);
     assert(XpShell::Parse(u"{efa24e61-b078-11d0-89e4-00c04fc9e26e}", id));
     assert(XpShell::Server(id) == XpShell::Web);

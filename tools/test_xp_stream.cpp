@@ -119,4 +119,36 @@ int main()
     assert(app.call("XpStreamRead",{reader,65534,8,length})==0x80030009 && !app.Read32(length));
     assert(!app.call("XpStreamRelease",{reader}));
     assert(!app.data && !app.locks && !app.live);
+    // The viewer uses the same movable storage via ILockBytes. Verify the
+    // vtable order, interface identity, independent offsets and ownership.
+    assert(!app.call("CreateILockBytesOnHGlobal",{0,0,out}));
+    const unsigned bytes = app.Read32(out), table = app.Read32(bytes);
+    const char *slots[] = {"XpStreamQuery","XpStreamRetain","XpStreamRelease","XpLockBytesReadAt",
+        "XpLockBytesWriteAt","XpLockBytesFlush","XpStreamResize","XpStreamLock","XpStreamUnlock","XpStreamStat"};
+    for (unsigned i=0; i<10; ++i)
+        assert(app.Read32(table+4*i) == TestGuest::GateBase + 16*(app.FindImport("",slots[i])-1));
+    assert(!app.call("GetHGlobalFromILockBytes",{bytes,out}) && app.Read32(out)==memory);
+    assert(app.call("GetHGlobalFromStream",{bytes,out})==0x80070057);
+    assert(app.Store(buf,iid,16));
+    assert(app.call("XpStreamQuery",{bytes,buf,out})==0x80004002 && !app.Read32(out));
+    app.Write32(buf,10);
+    assert(!app.call("XpStreamQuery",{bytes,buf,out}) && app.Read32(out)==bytes);
+    assert(app.call("XpStreamRelease",{bytes})==1);
+    app.Write32(buf,0x12345678);
+    assert(!app.call("XpLockBytesWriteAt",{bytes,4,0,buf,4,length}) && app.Read32(length)==4);
+    assert(!app.call("XpStreamStat",{bytes,stat,1}) && app.Read32(stat+4)==3 && app.Read32(stat+8)==8);
+    for (unsigned n=0; n<2; ++n) {
+        assert(app.call("XpLockBytesReadAt",{bytes,0,0,buf,12,length})==1 && app.Read32(length)==8);
+        assert(!app.Read32(buf) && app.Read32(buf+4)==0x12345678);
+    }
+    assert(app.call("XpLockBytesReadAt",{bytes,0,1,buf,2,length})==1 && !app.Read32(length));
+    assert(app.call("XpLockBytesWriteAt",{bytes,0,1,buf,2,length})==0x80030070 && !app.Read32(length));
+    assert(app.call("XpLockBytesReadAt",{bytes,0,0,65534,8,length})==0x80030009 && !app.Read32(length));
+    assert(!app.call("XpStreamResize",{bytes,6,0}) && !app.call("XpLockBytesFlush",{bytes}));
+    assert(app.call("XpStreamLock",{bytes,0,0,1,0,1})==0x80030001);
+    assert(app.call("StgCreateDocfileOnILockBytes",{bytes,0x1012,0,out})==0x80030001 && !app.Read32(out));
+    assert(!app.call("XpStreamRelease",{bytes}) && app.data && !app.live);
+    assert(!app.call("CreateILockBytesOnHGlobal",{memory,1,out}));
+    assert(!app.call("XpStreamRelease",{app.Read32(out)}));
+    assert(!app.data && !app.locks && !app.live);
 }

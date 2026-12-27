@@ -821,7 +821,7 @@ private:
         XpFactory factories[32] = {};
         XpDropTarget targets[64] = {};
         XpPendingDrop drop = {};
-        unsigned change_message = 0;
+        unsigned change_message = 0, rename_message = 0;
         unsigned next_cookie = 1;
     } xp_explorer_objects;
     // An IDataObject is a guest pointer. Only the originating apartment
@@ -4052,6 +4052,8 @@ private:
     struct Thread
     {
         User::MetadataTask message_metadata;
+        // XP USER32 shares one callback table across registered UI threads.
+        struct { unsigned owner = 0, peek = 0, wait = 0; } xp_pump;
         Application *app = nullptr;
         Fiber *fiber = nullptr;
         CpuContext *context = nullptr;

@@ -3,6 +3,7 @@
 #include "x86_app.h"
 #include "win98_change_notification.h"
 #include "xp_runtime.h"
+#include <strings.h>
 #include <string.h>
 namespace X86
 {
@@ -46,6 +47,32 @@ void Application::NoteFileChange(unsigned directory, unsigned change)
             continue;
         if (WatchesDirectory(watch, directory))
             watch.signaled = true;
+    }
+    // XP saves a favorite from a worker thread after the dialog closes.
+    // The shell tree has no NT change broker here. Queue the browser's
+    // Refresh command on the owning UI thread only for its Favorites tree.
+    if (!(change & (Files::ChangeFileName | Files::ChangeDirName)) || !XpRuntime::standalone ||
+        !xp_compatibility || Arm64Process() || strcasecmp(modules[0].path,"C:\\WINDOWS\\explorer.exe"))
+        return;
+    unsigned key = 0;
+    bool created = false;
+    const Registry::Value *value = nullptr;
+    char path[260] = {};
+    if (!files.store.Path(directory,path) ||
+        registry.store.Open(registry.store.roots[1],
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders",false,key,created) ||
+        registry.store.Query(key,"Favorites",value) || !value || value->type != 1 ||
+        !value->data || !value->size || value->size > sizeof path || value->data[value->size-1] ||
+        strcasecmp(path,reinterpret_cast<const char *>(value->data))) return;
+    for (const char *klass : {"CabinetWClass","ExploreWClass"}) {
+        unsigned frame = 0;
+        while ((frame = User::FindWindowEx(0,frame,klass,nullptr))) {
+            if (User::WindowProcess(frame) != process_id) continue;
+            const auto bar = User::FindWindowEx(frame,0,"BaseBar",nullptr);
+            const auto band = bar ? User::FindWindowEx(bar,0,"ReBarWindow32",nullptr) : 0;
+            const auto tree = band ? User::FindWindowEx(band,0,"SysTreeView32","Favorites") : 0;
+            if (tree && User::IsVisible(tree)) User::PostMessage(frame,0x111,0xa220,0);
+        }
     }
 }
 void Application::ObserveFileChange(void *context, unsigned directory, unsigned change)

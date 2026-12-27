@@ -16,6 +16,8 @@ struct State
     Point window_origin{},window_extent{1,1},viewport_effective{},viewport_extent{1,1};
     Point viewport_origin{},device_origin{},translation{},shifts{};
     U mode=1,flags=0,transform_flags=7;
+    // Only the XP DirectUI adapter installs an MM_TEXT world translation.
+    Point world{};
 };
 inline Point Narrow(Point p) { return {S(U(p.x)),S(U(p.y))}; }
 inline int Clamp(long long value) { return value < -32768 ? -32768 : value > 32767 ? 32767 : int(value); }
@@ -43,8 +45,8 @@ inline void Recompute(State &s)
 // GDI.
 inline void OriginChanged(State &s)
 {
-    s.translation={S(U(s.viewport_effective.x-s.window_origin.x)),
-                   S(U(s.viewport_effective.y-s.window_origin.y))};
+    s.translation={S(U(s.viewport_effective.x-s.window_origin.x+s.world.x)),
+                   S(U(s.viewport_effective.y-s.window_origin.y+s.world.y))};
     Recompute(s);
 }
 // DeviceUnits(mode) returns the original four WORDs from device+28h+(mode-1)*8.
@@ -53,7 +55,7 @@ inline void OriginChanged(State &s)
 template<class E> U SetMode(E &e,State &s,U mode)
 {
     mode=W(mode);
-    if(!mode || mode>8)return 0;
+    if(!mode || mode>8 || (mode!=1 && (s.world.x || s.world.y)))return 0;
     const U previous=s.mode;
     s.mode=mode;
     if(previous!=mode)s.flags|=0x60;

@@ -941,6 +941,7 @@ bool Dirty();
 unsigned FrameSerial();
 void DrawingChanged(Gdi::HDC); // Direct drawing updates pixels without requesting scene repaint.
 unsigned LiveWindows();
+unsigned IdleCachedDCs();
 // Menus in use and the size of the table they come from, for diagnostics and
 // for tests that watch the menu budget of a whole session.
 unsigned LiveMenus();

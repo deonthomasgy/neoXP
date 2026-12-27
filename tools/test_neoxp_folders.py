@@ -17,7 +17,7 @@ from PIL import Image
 
 from host_window_lists import tops
 from test_neoxp_apps import ROOT, hive_digests
-from test_neoxp_desktop import COMCTL_V6, clone_xp_desktop
+from test_neoxp_desktop import COMCTL_V6, FOLDER_VIEW, clone_xp_desktop
 from test_neoxp_launch import EXPLORER
 
 # LVM_SETVIEW, LVM_ENABLEGROUPVIEW, LVM_INSERTGROUPSORTED and LVM_SETTILEVIEWINFO.
@@ -34,7 +34,7 @@ MUSIC = ('My Music', PERSONAL + r'\My Music')
 SONGS = ('Sample Music', SHARED + r'\My Music\Sample Music')
 TEST = (FIXTURE, 'C:\\' + FIXTURE)
 FAILURE = re.compile(rb'EXCEPTION [0-9a-f]{8}|Unimplemented API |FAULT BOX|CRASHREPORT|'
-                     rb'NEO98 HOST (?:failed|deadline)|DLL dependency load failed|MISSING IMPORT |'
+                     rb'NEO98 HOST (?:failed|deadline|input .*: no window /)|DLL dependency load failed|MISSING IMPORT |'
                      rb'CreateThread failed|DLL mapped C:\\WINDOWS\\SYSTEM\\|'
                      rb'\\WINDOWS\\NEO98HW.EXE|\\COMMAND\\START.EXE|class=AutoRunMain', re.I)
 
@@ -167,6 +167,9 @@ def folder_view(state, mode):
 
 def grouped_tiles(state, shot):
     view, (left, top) = folder_view(state, 4)
+    if not any(k == 'DirectUIHWND' and left - int(x) >= 190 and int(y) == top
+               for _, x, y, _, k, _ in state['children']):
+        raise AssertionError('Missing XP common tasks next to My Computer')
     events = [(msg, value, reply) for hwnd, msg, value, reply in state['messages'] if hwnd == view]
     groups = {reply for msg, _, reply in events if msg == 0x109f}
     if (0x10a2, 0, 1) not in events or (0x109d, 1, 1) not in events or groups != {0, 1}:
@@ -203,7 +206,7 @@ def exercise(root, host):
         frames, _ = run(host, machine, 'travel', [
             '2.2:trace=1', '2.5:dblclick=34,15', '3.1:wait=CabinetWClass|My Computer',
             '3.9:trace=0', f'4:shot={computer}', '4.1:click=47,70', '4.5:tops=2', '4.8:key=1b',
-            '5.5:dblclick=73,190', '6.8:tops=2', '7.1:click=49,99', '8.3:tops=2',
+            f'5.5:dblclick=42,49{FOLDER_VIEW}', '6.8:tops=2', '7.1:click=49,99', '8.3:tops=2',
             '8.7:click=114,99', '9.9:tops=2', '10.3:click=156,100', '11.5:tops=2',
             '11.9:click=172,127', f'12.3:type={TEST[1]}', '12.9:key=0d', '14.7:tops=2',
             '15:keydown=12', '15.1:key=25', '15.2:keyup=12', '16.5:tops=2',
@@ -220,8 +223,8 @@ def exercise(root, host):
               'address entry and reopening', flush=True)
 
         frames, _ = run(host, machine, 'pictures', [
-            '2.5:dblclick=34,172', '3.8:dblclick=272,170', '5.2:tops=2',
-            '5.6:dblclick=78,180', '7.7:tops=2', '8:click=49,99', '9.5:tops=2',
+            '2.5:dblclick=34,172', f'3.8:dblclick=241,29{FOLDER_VIEW}', '5.2:tops=2',
+            f'5.6:dblclick=47,39{FOLDER_VIEW}', '7.7:tops=2', '8:click=49,99', '9.5:tops=2',
             '9.9:click=114,99', '11.8:tops=2', '12.2:key=08', '13.7:tops=2',
             '14.2:close=My Pictures', '15.4:tops=2', '16:menu=quit'])
         cabinets('pictures', frames, [PICTURES, SAMPLES, PICTURES, SAMPLES,
@@ -234,14 +237,15 @@ def exercise(root, host):
         print('PASS XP keyboard and mouse folder shortcuts, personal and shared parent paths', flush=True)
 
         first, refreshed = (machine / name for name in ('first.bmp', 'refreshed.bmp'))
+        # XP recognizes the picture folder and inserts Filmstrip above Thumbnails.
         frames, callbacks = run(host, machine, 'views', [
             '2.2:trace=1', '2.5:dblclick=34,15', '3:wait=CabinetWClass|My Computer',
             '3.7:click=172,127', f'4.1:type={TEST[1]}', '4.6:key=0d', f'5.3:wait=CabinetWClass|{FIXTURE}',
-            '6.5:click=116,69', '7.2:click=137,220', '8.5:tops=2',
-            '8.9:click=116,69', '9.6:click=137,203', '10.9:tops=2',
-            '11.3:click=116,69', '12:click=137,186', '13.3:tops=2',
-            '13.7:click=116,69', '14.4:click=137,169', '15.7:tops=2',
-            '16.1:click=116,69', '16.8:click=137,152', '17.4:move=650,500',
+            '6.5:click=116,69', '7.2:click=137,237', '8.5:tops=2',
+            '8.9:click=116,69', '9.6:click=137,220', '10.9:tops=2',
+            '11.3:click=116,69', '12:click=137,203', '13.3:tops=2',
+            '13.7:click=116,69', '14.4:click=137,186', '15.7:tops=2',
+            '16.1:click=116,69', '16.8:click=137,169', '17.4:move=650,500',
             '19:tops=2', f'19.3:shot={first}', '19.8:key=74', '21.6:key=74',
             '23.6:tops=2', f'23.9:shot={refreshed}', '24.4:menu=quit'])
         cabinets('views', frames, [TEST] * 6)

@@ -461,6 +461,24 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging
             std::snprintf(path,sizeof path,"Software\\Classes\\%s",ext);
             field(hive.child(classes,ext),path,"PerceivedType","image");
         }
+        // ShellExecute supplies the selected path to XP's own image viewer.
+        // Accept only the installed association and the exact System32 verb.
+        for (const auto &photo : {TextFile{".jpg","jpegfile"},{".jpeg","jpegfile"},{".jpe","jpegfile"},
+                                  {".jfif","pjpegfile"},{".png","pngfile"},{".bmp","Paint.Picture"},
+                                  {".gif","giffile"},{".tif","TIFImage.Document"},{".tiff","TIFImage.Document"}}) {
+            char path[96];
+            std::snprintf(path,sizeof path,"Software\\Classes\\%s",photo.ext);
+            field(hive.child(classes,photo.ext),path,"",photo.type);
+        }
+        for (const char *name : {"jpegfile","pjpegfile","pngfile","Paint.Picture","giffile","TIFImage.Document"}) {
+            const auto type = hive.child(classes,name);
+            char path[96];
+            std::snprintf(path,sizeof path,"Software\\Classes\\%s",name);
+            field(type,path,"");
+            std::snprintf(path,sizeof path,"Software\\Classes\\%s\\shell\\open\\command",name);
+            field(hive.child(hive.child(hive.child(type,"shell"),"open"),"command"),path,"",
+                  "rundll32.exe C:\\WINDOWS\\system32\\shimgvw.dll,ImageView_Fullscreen %1");
+        }
         const auto image = hive.child(hive.child(classes,"SystemFileAssociations"),"image");
         constexpr char iid[] = "{BB2E617C-0920-11D1-9A0B-00C04FC2D6C1}";
         field(hive.child(hive.child(image,"shellex"),iid),
@@ -597,6 +615,49 @@ inline bool Software(const Bytes &data, XpNt::Profile &profile, bool imaging = f
         hive.copy(hive.child(commands,clsid),"",profile,path);
     }
     return true;
+}
+
+// APPWIZ enumerates HKLM's Uninstall branch. Only expose visible records
+// and plain display text. An uninstall value is a presence test here,
+// never a source of commands to execute or import.
+inline void InstalledPrograms(const Hive &hive, XpNt::Profile &profile)
+{
+    auto list = hive.root;
+    for (const char *name : {"Microsoft","Windows","CurrentVersion","Uninstall"})
+        list = hive.child(list,name);
+    profile.program_count = 0;
+    unsigned budget = 4096;
+    hive.children(list,[&](View key) {
+        if (!budget || profile.program_count == sizeof profile.programs/sizeof *profile.programs) return true;
+        --budget;
+        if (key.dword(36)>256 || hive.value(key,"SystemComponent",4).dword(0) ||
+            (!hive.value(key,"UninstallString",1).n && !hive.value(key,"UninstallString",2).n)) return false;
+        XpNt::Profile::Program entry{};
+        const unsigned stride = key.word(2)&32 ? 1 : 2, length = key.word(72);
+        if (!length || length%stride || length/stride >= sizeof entry.key) return false;
+        for (unsigned i=0; i<length; i+=stride) {
+            const unsigned c = stride==1 ? key.p[76+i] : key.word(76+i);
+            if (c<32 || c>255 || c=='\\' || c=='/') return false;
+            entry.key[i/stride] = char(c);
+        }
+        auto label = [&](const char *field, auto &dest) {
+            const auto text = hive.value(key,field,1);
+            if (text.n<4 || text.n%2 || text.n/2>sizeof dest ||
+                text.word(text.n-2) || text.word(0)=='@') return false;
+            for (unsigned i=0; i<text.n-2; i+=2) {
+                const unsigned c = text.word(i);
+                if (c<32) { dest[0] = 0; return false; }
+                dest[i/2] = c<128 || (c>=160 && c<256) ? char(c) : '?';
+            }
+            return true;
+        };
+        if (!label("DisplayName",entry.name)) return false;
+        label("DisplayVersion",entry.version);
+        label("Publisher",entry.publisher);
+        entry.size_kb = hive.value(key,"EstimatedSize",4).dword(0);
+        profile.programs[profile.program_count++] = entry;
+        return false;
+    });
 }
 
 // Decode only SCM configuration, never service-specific Parameters or

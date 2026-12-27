@@ -31,6 +31,24 @@ struct Application::ShellControlEnvironment {
  unsigned Applet(unsigned legacy,unsigned module,unsigned proc,unsigned h,unsigned m,unsigned a,unsigned b){
   if(legacy){app.Fail("Control_RunDLL requires unavailable Win16 CPL thunk");return 0;}
   if(app.state==Failed||app.state==Exited)return 0;
+  // XP's Display applet accepts named pages such as @Desktop and
+  // @Settings through CPL_STARTWPARMSW. Sending only the ANSI message
+  // loses the requested page and falls through to the Themes tab.
+  if (XpRuntime::standalone && m==9 && b && module && app.ModuleIndex(module)!=ModuleCapacity &&
+      app.ModuleIndex(module)==app.FindModule(XpDisplay::panel)) {
+   unsigned convert[] = {0,0,b,~0u,0,0}; // MultiByteToWideChar(CP_ACP), including the terminator
+   const unsigned length = app.NlsApi(594,convert);
+   if (length && length<=32768) {
+    convert[4] = app.Allocate(length*2);
+    convert[5] = length;
+    if (convert[4]) {
+     const unsigned wide[] = {h,10,a,convert[4]};
+     const unsigned handled = app.NlsApi(594,convert)==length ? app.Call(proc,wide,4) : 0;
+     app.Free(convert[4]);
+     if (handled || app.state==Failed || app.state==Exited) return handled;
+    }
+   }
+  }
   // XP's NCPA is a launcher for the Network Connections namespace. The
   // standalone guest has no NT connection manager or NETSHELL provider.
   // Keep the applet's inquiry and cleanup, and explain the missing service

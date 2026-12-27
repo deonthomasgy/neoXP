@@ -78,21 +78,27 @@ open -n /Applications/neoXP.app --args --machine "$HOME/neoXP-standalone" --exe 
 
 Explorer uses XP's own `shell32.dll`, `shlwapi.dll`, `browseui.dll`, `shdocvw.dll` and `msvcrt.dll` from System32. It loads XP SP3's version 6 common controls from WinSxS for grouped Tiles and other folder views. If the assembly is missing, Explorer uses XP's System32 controls with large icons in place of Tiles. The XP-only profile needs no Windows Me installation.
 
-On a Mac, Luna uses the XP installation's Tahoma, Trebuchet MS Bold and Franklin Gothic Medium fonts. The host renders the required sizes in memory. Missing faces fall back to the installed XP bitmap fonts.
+On a Mac, Luna uses the XP installation's Tahoma, Trebuchet MS Bold and Franklin Gothic Medium fonts, with Marlett for menu symbols. The host renders the required sizes in memory. Missing text faces fall back to the installed XP bitmap fonts.
 
 - Choose **My Computer → Help → About Windows** or enter `winver` in **Start → Run**. XP's own shell displays the version and service pack. The license link appears as plain text.
 - Open **My Computer → neoXP (C:)** to browse the extracted installation. Click **Folders** for the navigation tree. Use **Back**, **Forward** or **Up** to navigate in the same window.
-- Press **Ctrl+I** in a folder and choose **Add** to save it to Favorites. Press **F5** to refresh the list. Saved local shortcuts work across restarts. **Ctrl+H** opens the History pane. Browsing the web and recording web history are unavailable.
-- Use **Tools → Folder Options → View** to show or hide extensions for known file types. Press **F5** on the desktop to refresh its labels.
+- In **My Pictures**, double-click a JPEG, PNG, BMP or TIFF file to open Windows Picture and Fax Viewer. Use the arrow keys to move between images and **Alt+F4** to return to the same folder. TIFF annotation storage is unavailable.
+- In **My Computer**, expand **System Tasks**, **Other Places** or **Details** in the blue pane on the left. Selecting a drive changes the details. In a writable folder, choose **Make a new folder** to create a directory.
+- Select a file in a regular folder to reveal **Rename**, **Move**, **Copy** and **Delete** in **File and Folder Tasks**. Choose a destination in the XP folder tree to copy or move the file.
+- If an older profile hides the blue pane, choose **Tools → Folder Options → General → Show common tasks in folders**. Close the **Folders** navigation tree if it is open. The setting persists. Explorer uses classic folders when the installed SP3 common controls, DUSER or MSIMG32 are missing.
+- Press **Ctrl+I** in a folder and choose **Add** to save it to Favorites. The list refreshes automatically. Saved local shortcuts work across restarts. **Ctrl+H** opens the History pane. Browsing the web and recording web history are unavailable.
+- Use **Tools → Folder Options → View** to show or hide extensions for known file types. Open folders and desktop labels refresh when XP saves the change.
 - Click **Search** in Explorer or press **F3**. Enter a file name or a wildcard, set **Look in** to a folder on C and press **Enter**. Use **Customize** to exclude subfolders. Select a result and click **Open**. This local search is limited to the first 500 matches and skips hidden and system files.
 - Drag a desktop file onto a folder to move it. Hold **Ctrl** to copy or press **Esc** to cancel. Open **Recycle Bin** to restore a deleted item. Emptying the bin removes its contents permanently.
 - Open **Start → All Programs → Games → Minesweeper** or use the Calculator, Minesweeper and Notepad pins. XP's own shell merges shared and personal shortcuts and opens the installed links. The Pinball executable opens and closes, though full gameplay and audio are untested.
 - Choose **Start → Run** and enter `calc`, `winmine`, `notepad`, `pinball`, `sysdm.cpl` or `desk.cpl`. XP handles command lookup and error messages. The host currently accepts a limited set of guest programs.
 - Choose **Start → Search** to find a file by name or wildcard on C. Open a text file from the results in XP Notepad and reopen it from **My Recent Documents**. **Help and Support** opens the offline lessons from the installed Windows XP Tour.
 - Open **Start → Control Panel** or **Printers and Faxes**. The printer folder opens without a running print spooler. Printing is unavailable.
+- Choose **Add or remove programs** under **My Computer → System Tasks** or run `appwiz.cpl` to view the XP program list. The host reads up to 256 visible machine-wide entries. The imported list is read-only and may be empty. Installing, modifying, repairing and uninstalling programs are unsupported.
 - Right-click **My Computer → Properties** to check the XP edition, service pack and virtual hardware.
 - Right-click the desktop and select **Properties**. Use **Desktop** to change the wallpaper and its position, or **Appearance** to change Luna's font size. Use **Settings → Advanced** for DPI. Quit and reopen neoXP after a DPI change.
 - Choose **Settings** in Display Properties to change resolution. Confirm the new size within 15 seconds to keep it. Otherwise XP restores the old size.
+- In **Control Panel**, you can switch between Category View and Classic View. The **Appearance and Themes** links open the corresponding Themes, Desktop, Screen Saver or Settings tab.
 - Use **Alt+Tab** to switch tasks. Press **Esc** while holding Alt to cancel. Double-click the tray clock or choose **Control Panel → Date and Time** to open the XP calendar.
 - Use **Start → Turn Off Computer** for guest shutdown or restart. If Notepad asks to save a document, **Cancel** keeps the session open.
 
@@ -147,25 +153,17 @@ PYTHONPATH=tools python3 -m unittest tools.test_import_xp tools.test_neoxp tools
 python3 tools/test_api_ids.py
 ```
 
-After building the app, these macOS checks use private APFS copies of the profiles and dummy displays. Use a Python environment with Pillow and the LLVM tools on PATH.
+After building the app, run all seven sections of the desktop plan on macOS. Each suite uses a private APFS copy of the XP-only profile and a dummy display. Use a Python environment with Pillow and the LLVM tools on PATH. Run the first command for a full check. The other two commands list the suites or select just desktop and display checks.
 
 ```sh
-python3 tools/test_neoxp_launch.py
-python3 tools/test_neoxp_standalone.py
-python3 tools/test_neoxp_desktop_commands.py
-python3 tools/test_neoxp_folders.py
-python3 tools/test_neoxp_sidebar.py
-python3 tools/test_neoxp_options.py
-python3 tools/test_neoxp_start.py
-python3 tools/test_neoxp_transfer.py
-python3 tools/test_neoxp_files.py
-python3 tools/test_neoxp_settings.py
-python3 tools/test_neoxp_display.py
-python3 tools/test_neoxp_session.py
-python3 tools/test_neoxp_integration.py
-python3 tools/test_neoxp_apps.py --xp-only --root "$HOME/neoXP-standalone"
-python3 tools/test_neoxp_sc.py --root "$HOME/neoXP-standalone"
-python3 tools/test_xp_scm_host.py --root "$HOME/neoXP-standalone"
+python3 tools/check_xp_desktop.py --jobs 4
+python3 tools/check_xp_desktop.py --list
+python3 tools/check_xp_desktop.py --section 1 --section 5
+```
+
+The following separate checks use the optional compatibility profile.
+
+```sh
 python3 tools/test_neoxp_apps.py
 python3 tools/test_neoxp_sc.py
 python3 tools/test_xp_scm_host.py

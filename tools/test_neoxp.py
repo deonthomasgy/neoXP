@@ -165,6 +165,13 @@ int main(int argc, char **argv) {
                         '-o', str(test)], check=True)
         subprocess.run([test], check=True)
 
+    def test_xp_automation(self):
+        test = self.work / 'test_xp_automation'
+        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        '-I', str(TOOLS.parent / 'src'), str(TOOLS / 'test_xp_automation.cpp'),
+                        '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
     def test_xp_shell_classes(self):
         test = self.work / 'test_xp_shell_classes'
         subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
@@ -291,6 +298,37 @@ int main(int argc, char **argv) {
                         '-I', str(TOOLS.parent / 'src'), str(TOOLS / 'test_xp_luna.cpp'),
                         '-o', str(test)], check=True)
         subprocess.run([test], check=True)
+
+    def test_desktop_plan(self):
+        from check_xp_desktop import SECTIONS, command
+
+        self.assertEqual(set(SECTIONS), set(range(1, 8)))
+        suites = [test for group in SECTIONS.values() for test in group]
+        self.assertEqual(len(set(suites)), len(suites))
+        for name in suites:
+            args = command(name, self.home, self.launcher, require_host_disc=True)
+            self.assertTrue((TOOLS / f'test_{name}.py').is_file())
+            self.assertEqual(args[args.index('--root')+1], str(self.home))
+            self.assertEqual(args[args.index('--host')+1], str(self.launcher))
+            self.assertEqual('--xp-only' in args, name == 'neoxp_apps')
+            self.assertEqual('--require-host-disc' in args, name == 'neoxp_integration')
+            self.assertNotIn('--require-host-disc', command(name, self.home, self.launcher))
+
+    def test_explorer_idle_resources(self):
+        from host_window_lists import check_resources
+
+        def sample(idle, active=280):
+            return dict(windows=38, processes=1, menus=0, idle_dcs=idle, gdi=active+5*idle,
+                        kernel=33, threads=7, heap_bytes=2160, committed_pages=706)
+
+        warm = [sample(1), sample(2)]
+        with patch('builtins.print'):
+            check_resources(warm + [sample(2), sample(1), sample(2), sample(2)])
+        for growth in (1, 5):
+            with self.assertRaisesRegex(AssertionError, 'active_gdi'):
+                check_resources(warm + [sample(2), sample(1, 280+growth)])
+        with self.assertRaisesRegex(AssertionError, 'DC cache'):
+            check_resources(warm + [sample(1), sample(2), sample(3)])
 
     def test_xp_session(self):
         test = self.work / 'test_xp_session'

@@ -13,6 +13,8 @@ inline constexpr char Verifier[] = "C:\\WINDOWS\\system32\\verclsid.exe";
 inline constexpr char Connections[] = "C:\\WINDOWS\\system32\\ncpa.cpl";
 inline constexpr char Control[] = "C:\\WINDOWS\\system32\\control.exe";
 inline constexpr char TimeDate[] = "C:\\WINDOWS\\system32\\timedate.cpl";
+inline constexpr char AppWiz[] = "C:\\WINDOWS\\system32\\appwiz.cpl";
+inline constexpr char Installer[] = "C:\\WINDOWS\\system32\\msi.dll";
 inline constexpr char Winver[] = "C:\\WINDOWS\\system32\\winver.exe";
 inline constexpr char Pinball[] = "C:\\Program Files\\Windows NT\\Pinball\\PINBALL.EXE";
 
@@ -72,7 +74,9 @@ inline std::string PanelCommand(const char *exe, const char *line)
     constexpr char display[] = "desk.cpl";
     constexpr char connections[] = "ncpa.cpl";
     constexpr char clock[] = "timedate.cpl";
+    constexpr char programs[] = "appwiz.cpl";
     const char *end = XpRuntime::standalone && !strncasecmp(p,clock,sizeof clock-1) ? p + sizeof clock-1 :
+                      XpRuntime::standalone && !strncasecmp(p,programs,sizeof programs-1) ? p + sizeof programs-1 :
                       XpRuntime::standalone && !strncasecmp(p,connections,sizeof connections-1) ? p + sizeof connections-1 :
                       !strncasecmp(p,panel,sizeof panel-1) ? p + sizeof panel-1 :
                       XpDisplay::available && !strncasecmp(p,display,sizeof display-1) ? p + sizeof display-1 : nullptr;

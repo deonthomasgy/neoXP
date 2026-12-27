@@ -16,7 +16,7 @@ import tempfile
 
 from PIL import Image, ImageChops, ImageStat
 
-from host_window_lists import tops
+from host_window_lists import check_resources, tops
 from test_neoxp_apps import ROOT, NOTEPAD, hive_digests
 from test_neoxp_desktop import COMCTL_V6, clone_xp_desktop, open_desktop_item
 from test_neoxp_launch import CALC, finder
@@ -201,23 +201,6 @@ class Session:
         samples = [counts[i] for i in self.samples]
         check_resources(samples)
         return len(frames), min(c['host_discs'] for c in counts)
-
-
-def check_resources(samples):
-    if any(s['processes'] != 1 or s['menus'] != 0 for s in samples):
-        raise AssertionError('A child or menu survived its close')
-    if len(samples) < 4:
-        return
-    # Compare equivalent idle points after the first two runs have loaded
-    # shared libraries, initialized GDI caches and started XP shell workers.
-    steady = samples[2:]
-    for key, allowance in [('windows', 0), ('gdi', 0), ('kernel', 0), ('threads', 1),
-                           ('heap_bytes', 0), ('committed_pages', 16)]:
-        values = [s[key] for s in steady]
-        if values[-1] - min(values) > allowance or all(b > a for a, b in zip(values, values[1:])):
-            raise AssertionError(f'Repeated growth in {key} after close: {values}')
-    print('Idle counts ' + ', '.join(f'{key}={steady[-1][key]}' for key in
-          ('windows', 'gdi', 'kernel', 'threads', 'heap_bytes', 'committed_pages')), flush=True)
 
 
 def wallpaper(shot, path, size, *, dialog=None):

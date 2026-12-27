@@ -24,10 +24,13 @@ def home_key(host, machine):
     print('PASS XP Home selects the first popup command', flush=True)
 
 
-def label(frame, children, shown):
+def label(frame, children, shown, *, folder=False):
     # F2 exposes the actual displayed name even when desktop text has
     # shadows or is wrapped. Escape leaves the original file untouched.
-    foreground(frame)
+    if folder:
+        foreground(frame, 'CabinetWClass', 'Receive')
+    else:
+        foreground(frame)
     expected = 'Transfer.txt' if shown else 'Transfer'
     titles = re.findall(rf"^NEO98 HOST child id={frame['focus']} visible=1 .* class=Edit title=(.*)$",
                         children, re.M | re.I)
@@ -36,47 +39,62 @@ def label(frame, children, shown):
 
 
 def options(host, machine, shown, *, cancel=False):
-    # The first F2 is a cold-start check of the preceding session. Tools
-    # is on the cabinet menu bar. All page controls use sheet coordinates
-    # so a different folder view or task pane cannot move our targets.
+    # Capture the cold-start desktop label and keep Receive open while
+    # a separate My Computer window owns the options sheet. No folder
+    # list coordinates depend on whether XP shows its common tasks pane.
     log, frames = desktop(host, machine,
         '2.1:click=520,340', '2.4:type=Transfer', '2.9:key=71', '3.3:tops=2', '3.7:key=1b',
-        '4.1:click=520,340', '4.4:type=My C', '4.8:key=0d', '5.4:wait=CabinetWClass|My Computer',
-        '6.2:click=190,42@CabinetWClass|My Computer', '7.2:tops=1',
-        '7.5:key=23', '7.9:key=0d', '8.4:wait=#32770|Folder Options', '9.2:tops=2',
-        '9.6:click=123,45@#32770|Folder Options', '11:tops=2',
-        '11.4:click=75,45@#32770|Folder Options', '12.8:tops=2',
+        '4.1:click=520,340', '4.4:type=Receive', '4.8:key=0d', '5.4:wait=CabinetWClass|Receive',
+        '6.1:type=Transfer', '6.5:key=71', '7:tops=2', '7.3:key=1b',
+        '7.7:click=940,365', '8:type=My C', '8.3:key=0d', '8.7:wait=CabinetWClass|My Computer',
+        '9.1:click=190,42@CabinetWClass|My Computer', '9.8:tops=1',
+        '10.1:key=23', '10.5:key=0d', '11:wait=#32770|Folder Options', '11.8:tops=2',
+        '12.2:click=123,45@#32770|Folder Options', '13.6:tops=2',
+        '14:click=75,45@#32770|Folder Options', '15.4:tops=2',
         # Hide extensions for known file types in the installed XP tree.
-        '13.3:click=61,373@#32770|Folder Options', '14:tops=2',
-        '14.4:key=1b' if cancel else '14.4:button=OK', '16:tops=1',
-        '16.4:close=My Computer', '17.6:click=520,340', '18:key=74',
-        '19:type=Transfer', '19.5:key=71', '20:tops=2', '20.4:key=1b',
-        '21:tops=1', '21.5:menu=quit')
-    initial, tools, general, types, view, changed, closed, editing, done = frames
+        '15.9:click=61,373@#32770|Folder Options', '16.6:tops=2',
+        '17:key=1b' if cancel else '17:button=OK', '18.7:tops=1',
+        '19.1:close=My Computer', '20.3:click=475,380@CabinetWClass|Receive',
+        '20.8:type=Transfer', '21.2:key=71', '21.7:tops=2', '22.1:key=1b',
+        '22.5:close=Receive', '23.7:click=520,340', '24.1:type=Transfer', '24.5:key=71',
+        '25:tops=2', '25.4:key=1b',
+        # Verify a subsequent explicit refresh preserves both the label and focus.
+        '26:key=74', '27:type=Transfer', '27.5:key=71', '28:tops=2', '28.4:key=1b',
+        '29:tops=1', '29.5:menu=quit')
+    (initial, folder, tools, general, types, view, changed, closed,
+     folder_after, desktop_after, refreshed, done) = frames
     children = log.split('NEO98 HOST tops ')[1:]
     label(initial, children[0], shown)
-    foreground(tools, 'CabinetWClass', 'My Computer', menus=1)
+    label(folder, children[1], shown, folder=True)
+    for frame, menus in ((tools, 1), (closed, 0)):
+        cabinets = {w['title']: w['id'] for w in visible(frame, 'CabinetWClass')}
+        if (len(visible(frame, 'CabinetWClass')) != 2 or
+                cabinets != {'Receive': folder['foreground'], 'My Computer': frame['foreground']} or
+                len(visible(frame, '#32768')) != menus or visible(frame, '#32770')):
+            raise AssertionError('Opening or closing Tools lost the active cabinet or background folder')
     for page in (general, types, view, changed):
         foreground(page, '#32770', 'Folder Options')
         if page['foreground'] != general['foreground']:
             raise AssertionError('Navigating Folder Options replaced the active sheet')
     if 'StringFromCLSID' not in log.splitlines():
         raise AssertionError('The Tools menu did not request the XP class name')
-    for index, title, control in ((2, 'General', 'SysTabControl32'),
-                                  (3, 'File Types', 'SysListView32'), (4, 'View', 'SysTreeView32')):
+    for index, title, control in ((3, 'General', 'SysTabControl32'),
+                                  (4, 'File Types', 'SysListView32'), (5, 'View', 'SysTreeView32')):
         if (not re.search(rf'^NEO98 HOST child id=\S+ visible=1 .* class=#32770 title={title}$',
                           children[index], re.M)
                 or f'class={control} ' not in children[index]):
             raise AssertionError(f'Folder Options did not load its {title} page')
-    for page, dirty in ((4, False), (5, True)):
+    for page, dirty in ((5, False), (6, True)):
         buttons = re.findall(r'^NEO98 HOST child id=\S+ visible=1 .* style=(\w+) .* class=Button title=&?Apply$',
                              children[page], re.M)
         if len(buttons) != 1 or bool(int(buttons[0], 16) & 0x08000000) == dirty:
             raise AssertionError('The View checkbox did not change the Apply button state')
-    foreground(closed, 'CabinetWClass', 'My Computer')
-    if visible(closed, '#32770'):
-        raise AssertionError('The options sheet did not close')
-    label(editing, children[7], shown if cancel else not shown)
+    if folder_after['foreground'] != folder['foreground']:
+        raise AssertionError('A different cabinet replaced the existing Receive window')
+    expected = shown if cancel else not shown
+    label(folder_after, children[8], expected, folder=True)
+    label(desktop_after, children[9], expected)
+    label(refreshed, children[10], expected)
     foreground(done)
 
 
@@ -88,10 +106,11 @@ def exercise(root, host):
         drive = clone_xp_desktop(root / 'C', machine)
         before = hive_digests(drive)
         desktop_dir = drive / 'Documents and Settings/Administrator/Desktop'
-        (desktop_dir / 'Receive').mkdir()
-        fixture = desktop_dir / 'Transfer.txt'
-        data = b'Folder Options label check'
-        fixture.write_bytes(data)
+        folder = desktop_dir / 'Receive'
+        folder.mkdir()
+        fixtures = {desktop_dir / 'Transfer.txt': b'Desktop label', folder / 'Transfer.txt': b'Folder label'}
+        for fixture, data in fixtures.items():
+            fixture.write_bytes(data)
         home_key(host, machine)
         options(host, machine, False, cancel=True)
         options(host, machine, False)
@@ -101,11 +120,12 @@ def exercise(root, host):
             '3.7:key=1b', '4.2:tops=1', '4.6:menu=quit')
         label(editing, log.split('NEO98 HOST tops ')[1], False)
         foreground(done)
-        if fixture.is_symlink() or not fixture.is_file() or fixture.read_bytes() != data:
-            raise AssertionError('A display preference changed the test file')
+        for fixture, data in fixtures.items():
+            if fixture.is_symlink() or not fixture.is_file() or fixture.read_bytes() != data:
+                raise AssertionError('A display preference changed a test file')
         if hive_digests(drive) != before or (machine / 'Runtime').exists():
             raise AssertionError('Folder Options changed the imported hives or installed the legacy runtime')
-    print('PASS XP Tools > End > Folder Options, all three pages, Escape, extension display and cold restore',
+    print('PASS XP Tools > End > Folder Options, all pages, Escape, live desktop and folder labels, cold restore',
           flush=True)
 
 

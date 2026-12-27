@@ -87,9 +87,17 @@ struct Application {
     unsigned AnsiNarrow(unsigned c) { return c <= 255 ? c : '?'; }
     unsigned AnsiWide(unsigned c) { return c; }
     unsigned ThreadId() { return 7; }
+    struct { struct { unsigned peek = 0; } xp_pump; } threads[2];
+    unsigned current_thread = 0;
+    unsigned Read32(unsigned p) {
+        unsigned value;
+        assert(Read(p,&value,4));
+        return value;
+    }
     static constexpr unsigned ModuleCapacity = 8;
-    bool system_panel = false;
+    bool system_panel = false, programs_panel = false;
     unsigned FindModule(const char *dll) {
+        if (!strcasecmp(dll, "C:\\WINDOWS\\system32\\appwiz.cpl")) return programs_panel ? 3 : ModuleCapacity;
         if (!strcasecmp(dll, "C:\\WINDOWS\\system32\\sysdm.cpl")) return system_panel ? 2 : ModuleCapacity;
         assert(!strcmp(dll, "COMDLG32.DLL")); return 1;
     }
@@ -100,6 +108,11 @@ struct Application {
         return 3;
     }
     unsigned Call(unsigned proc, const unsigned *args, unsigned count) {
+        if (proc == 0xabc) {
+            assert(count == 6 && args[0] == 3000 && args[1] == 0x401 && args[2] == 1 && args[3] == 3);
+            assert(args[4] == (args[5] ? 1u : 2u));
+            return 8 + args[5];
+        }
         unsigned frame[19];
         assert(count == 1 && Read(args[0], frame, sizeof frame) && frame[0] == sizeof frame);
         assert(!memcmp(memory + frame[3], "Text\0*.txt\0", 12));
@@ -133,6 +146,21 @@ struct Application {
         return 0x30000101;
     }
     unsigned Api(const char *name, const unsigned *a) {
+        if (!strcmp(name,"SystemParametersInfoA")) {
+            assert(a[0] == 0x2d && a[1] == 76 && Read32(a[2]) == 76);
+            const int metrics[] = {76,75,80,1,-11,0,0,0,400};
+            return Store(a[2],metrics,sizeof metrics) && Store(a[2]+44,"Tahoma",7);
+        }
+        if (!strcmp(name,"PeekMessageA")) return 2;
+        if (!strcmp(name,"AddAtomA") || !strcmp(name,"FindAtomA")) {
+            if (a[0] == 42) return 42;
+            assert(!strcmp(ReadString(a[0]),"DirectUI"));
+            return 0xc001;
+        }
+        if (!strcmp(name,"GetAtomNameA")) {
+            assert(a[0] == 0xc001 && a[2] == 9 && Store(a[1],"DirectUI",9));
+            return 8;
+        }
         if (!strcmp(name,"FindFirstChangeNotificationA")) {
             assert(!strcmp(ReadString(a[0]),"One") && a[1] == 1 && a[2] == 0x17);
             if (read_only) { last_error = 3; return ~0u; }
@@ -352,6 +380,25 @@ int main()
     assert(app.Store(5000,data,sizeof data) && app.XpUnicodeApi("GetVersionExW",version,result) && result);
     assert(app.Read(5000,data,sizeof data) && data[1]==5 && data[2]==1 && data[3]==2600 && data[4]==2);
     assert(data[69]==3 && data[70]==65536 && data[71]==0xabcdu);
+    {
+        unsigned verify[16] = {5000,0x33,3|(3<<3)|(3<<12)|(3<<15)};
+        const auto check = [&](unsigned ok, unsigned error=0) {
+            assert(app.Store(5000,data,284) && app.XpUnicodeApi("VerifyVersionInfoW",verify,result));
+            assert(result==ok && (ok || app.last_error==error));
+        };
+        check(1);
+        data[69] = 4; check(0,1150);
+        data[2] = 0; check(1); // 5.1 SP3 is newer than 5.0 SP4.
+        data[2] = 1; data[69] = 3;
+        verify[1] = 0x84; verify[2] = (1<<6)|(1<<21);
+        check(1);
+        data[3] = 2601; check(0,1150);
+        verify[1] = 0x40; verify[2] = 6<<18;
+        check(1);
+        data[70] |= 0x200; check(0,1150);
+        verify[2] = 1<<18; check(0,87);
+        verify[1] = 0; check(0,87);
+    }
     assert(!memcmp(data+5,u"Service Pack 3",30));
     data[0] = 276; data[69] = ~0u;
     assert(app.Store(5000,data,sizeof data) && app.XpUnicodeApi("GetVersionExW",version,result) && result);
@@ -498,6 +545,40 @@ int main()
     unsigned watch[16] = {3000,1,0x17};
     assert(!app.XpUnicodeApi("FindFirstChangeNotificationW",watch,result));
     XpRuntime::standalone = true;
+    {
+        unsigned metrics[16] = {0x2d,108,3600};
+        assert(app.Store(3600,&metrics[1],4));
+        memset(app.memory+3604,0xff,108);
+        assert(app.XpUnicodeApi("SystemParametersInfoW",metrics,result) && result);
+        assert(app.Read32(3600) == 108 && app.Read32(3604) == 75 && app.Read32(3608) == 80);
+        assert(app.Read32(3612) == 1 && app.Read32(3616) == unsigned(-11) && app.Read32(3632) == 400);
+        assert(!memcmp(app.memory+3644,u"Tahoma",14) && app.Read32(3704) == 0 && app.Read32(3708) == ~0u);
+        metrics[1] = 76;
+        assert(!app.XpUnicodeApi("SystemParametersInfoW",metrics,result));
+        unsigned msg[16] = {3000,0x401,1,3,2};
+        app.threads[0].xp_pump.peek = 0xabc;
+        assert(app.XpUnicodeApi("PeekMessageW",msg,result) && result == 8);
+        assert(app.XpUnicodeApi("GetMessageW",msg,result) && result == 9);
+        app.current_thread = 1;
+        assert(app.XpUnicodeApi("PeekMessageW",msg,result) && result == 2);
+        app.current_thread = 0;
+        app.threads[0].xp_pump.peek = 0;
+        assert(app.XpUnicodeApi("PeekMessageW",msg,result) && result == 2);
+        unsigned atom[16] = {68000};
+        assert(app.Store(atom[0],u"DirectUI",18));
+        assert(app.XpUnicodeApi("AddAtomW",atom,result) && result == 0xc001);
+        assert(app.XpUnicodeApi("FindAtomW",atom,result) && result == 0xc001);
+        app.modules[0].path = XpCompat::Rundll;
+        assert(!app.XpUnicodeApi("AddAtomW",atom,result));
+        app.programs_panel = true;
+        assert(app.XpUnicodeApi("AddAtomW",atom,result) && result == 0xc001);
+        app.modules[0].path = "C:\\WINDOWS\\explorer.exe";
+        atom[0] = 42;
+        assert(app.XpUnicodeApi("AddAtomW",atom,result) && result == 42);
+        unsigned name[16] = {0xc001,3200,9};
+        assert(app.XpUnicodeApi("GetAtomNameW",name,result) && result == 8 && !app.temporary);
+        assert(!memcmp(app.memory+3200,u"DirectUI",18));
+    }
     unsigned directory[16] = {3000};
     assert(app.Store(3000,u"One",8));
     assert(app.XpUnicodeApi("FindFirstChangeNotificationW",watch,result) && result == 0x60002008);
@@ -540,6 +621,10 @@ int main()
     app.read_only = false;
     assert(app.XpUnicodeApi("DeleteFileW",directory,result) && result && app.changes == 3);
     unsigned devices[] = {0,3500,96};
+    assert(!app.Device("EncryptFileW",devices) && app.last_error==87);
+    unsigned request[] = {3400};
+    assert(app.Store(3400,u"C:\\file",16));
+    assert(!app.Device("EncryptFileW",request) && app.last_error==6014);
     assert(app.Device("QueryDosDeviceW",devices)==7);
     assert(!memcmp(app.memory+3500,u"C:\0E:\0",14));
     devices[0] = 3400;

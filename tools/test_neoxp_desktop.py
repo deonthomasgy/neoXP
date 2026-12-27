@@ -16,6 +16,7 @@ from PIL import Image
 import import_xp
 
 ROOT = Path(__file__).resolve().parents[1]
+FOLDER_VIEW = '@/CabinetWClass/SHELLDLL_DefView/SysListView32'
 CONTROL_ASSEMBLY = ('x86_Microsoft.Windows.Common-Controls_'
                     '6595b64144ccf1df_6.0.2600.5512_x-ww_35d4ce83')
 COMCTL_V6 = rf'DLL mapped C:\WINDOWS\WinSxS\{CONTROL_ASSEMBLY}\comctl32.dll '
@@ -67,7 +68,7 @@ def run_desktop(host, machine, steps, extra_args=('--desktop', '1024x768'), *, c
     if r'\WINDOWS\NEO98HW.EXE' in log.upper() or 'class=AutoRunMain' in log:
         raise AssertionError('XP desktop automatically launched the 9x tray helper or a mounted disc')
     failures = ('FAULT BOX', 'CRASHREPORT', 'NEO98 HOST failed', 'NEO98 HOST deadline', 'EXCEPTION c0000005',
-                'Unimplemented API', 'UNIMPLEMENTED EXPORT')
+                'Unimplemented API', 'UNIMPLEMENTED EXPORT', ': no window /')
     if result.returncode or 'menu-script quit ok' not in log or any(s in log for s in failures):
         last = next((line for line in reversed(log.splitlines())
                      if line.startswith('NEO98 HOST input ') and len(line) < 120), 'startup')

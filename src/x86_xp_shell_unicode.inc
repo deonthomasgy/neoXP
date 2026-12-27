@@ -177,12 +177,15 @@
             if (result && !widenFont(dest, a[2])) result = 0;
             return true;
         }
-        if (a[0] == 0x29) {
-            // NONCLIENTMETRICS contains five LOGFONTs interspersed with
-            // dimensions. XP does not have Vista's trailing padded border.
-            const unsigned dest = a[2], bytes = 340;
+        if (a[0] == 0x29 || a[0] == 0x2d) {
+            // XP's NONCLIENTMETRICS and ICONMETRICS have the same fields
+            // in ANSI and Unicode except for their embedded LOGFONTs.
+            // The shell's DirectUI elements source their font from the latter.
+            const bool icons = a[0] == 0x2d;
+            const unsigned dest = a[2], bytes = icons ? 76 : 340;
+            const unsigned wide = icons ? 108 : 500;
             unsigned size = 0;
-            if (!dest || dest > ~0u - 500 || !Read(dest, &size, 4) || size != 500 ||
+            if (!dest || dest > ~0u - wide || !Read(dest, &size, 4) || size != wide ||
                 (a[1] && a[1] != size)) return false;
             a[1] = bytes;
             a[2] = scratch.Make(bytes);
@@ -190,8 +193,10 @@
             result = Api("SystemParametersInfoA", a);
             if (!result) return true;
             unsigned offset = 4;
-            constexpr unsigned fonts[] = {24, 92, 160, 220, 280};
-            for (unsigned i = 0; i < 5; ++i) {
+            constexpr unsigned nonclient[] = {24, 92, 160, 220, 280};
+            constexpr unsigned icon[] = {16};
+            const auto *fonts = icons ? icon : nonclient;
+            for (unsigned i = 0; i < (icons ? 1u : 5u); ++i) {
                 unsigned char dimensions[20];
                 const unsigned gap = fonts[i] - offset;
                 if ((gap && (!Read(a[2] + offset, dimensions, gap) ||

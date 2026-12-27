@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "gdi.h"
 #include "gdi_alpha.h"
+#include "gdi_world.h"
 #include <new>
 #include <stdlib.h>
 #if defined(__APPLE__) || defined(__linux__)
@@ -80,6 +81,7 @@ struct State {
     char color_profile[260] = {};
     Win98PenLine::Point position{};
     Win98DcMap::State mapping;
+    unsigned graphics_mode = 1;
     POINT surface_origin = {}; // A local surface placed at a device origin (menus, probes), independent of GDI state.
     // GDI32 reads and writes the brush origin as part of the DC state,
     // so SaveDC/RestoreDC carry it with everything else here.
@@ -1900,6 +1902,47 @@ bool GetBrushOrgEx(HDC handle, POINT *point)
     auto *c = DC(handle);
     if (!c || !point) return false;
     *point = c->current.brush_origin;
+    return true;
+}
+
+unsigned SetGraphicsMode(HDC handle, unsigned mode)
+{
+    auto *dc = DC(handle);
+    if (!dc || (mode != 1 && mode != 2)) return 0;
+    auto &state = dc->current;
+    if (mode == 1 && (state.mapping.world.x || state.mapping.world.y)) return 0;
+    const unsigned previous = state.graphics_mode;
+    state.graphics_mode = mode;
+    return previous;
+}
+
+bool GetWorldTransform(HDC handle, WorldTransform &out)
+{
+    const auto *dc = DC(handle);
+    if (!dc) return false;
+    const auto point = dc->current.mapping.world;
+    out = {1,0,0,1,float(point.x),float(point.y)};
+    return true;
+}
+
+bool ModifyWorldTransform(HDC handle, const WorldTransform &matrix, unsigned operation)
+{
+    auto *dc = DC(handle);
+    if (!dc || dc->current.graphics_mode != 2 || operation < 1 || operation > 4) return false;
+    auto &map = dc->current.mapping;
+    if (operation == 1) { // MWT_IDENTITY
+        map.world = {};
+    } else {
+        if (map.mode != 1 || matrix.xx != 1 || matrix.yy != 1 || matrix.xy || matrix.yx)
+            return false;
+        // Left and right multiplication both add for pure translations.
+        const float x = matrix.x + (operation == 4 ? 0 : map.world.x);
+        const float y = matrix.y + (operation == 4 ? 0 : map.world.y);
+        if (!(x >= -32768 && x <= 32767 && y >= -32768 && y <= 32767) ||
+            x != int(x) || y != int(y)) return false;
+        map.world = {int(x),int(y)};
+    }
+    Win98DcMap::OriginChanged(map);
     return true;
 }
 

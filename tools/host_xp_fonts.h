@@ -64,31 +64,58 @@ inline UniChar Character(unsigned code)
     return code >= 128 && code < 160 ? controls[code-128] : UniChar(code);
 }
 
+// XP's Marlett has only a Windows symbol cmap. CoreText substitutes a
+// text font for it. Resolve the SP3 symbol repertoire by the original
+// face's glyph names. The 35 symbols follow two reserved glyphs.
+inline bool MarlettGlyphs(CGFontRef face, CGGlyph (&symbols)[256])
+{
+    constexpr const char *digits[] = {"zero","one","two","three","four",
+                                      "five","six","seven","eight","nine"};
+    const auto count = CGFontGetNumberOfGlyphs(face);
+    if (count != 37 || CGFontGetUnitsPerEm(face) != 2048) return false;
+    for (unsigned c='0'; c<='y'; ++c) {
+        if (c>'9' && c<'a') continue;
+        const char letter[] = {char(c),0};
+        auto label = CFStringCreateWithCString(nullptr,c<='9' ? digits[c-'0'] : letter,
+                                               kCFStringEncodingASCII);
+        if (!label) return false;
+        symbols[c] = CGFontGetGlyphWithGlyphName(face,label);
+        CFRelease(label);
+        if (!symbols[c] || symbols[c] >= count) return false;
+    }
+    return true;
+}
+
 inline bool Strike(CGFontRef face, CTFontRef font, const char *file, const char *name,
-                   unsigned weight, unsigned em)
+                   unsigned weight, unsigned em, const CGGlyph *symbols = nullptr)
 {
     constexpr unsigned first=32, count=256-first, table=148, face_at=table+6*(count+1);
     constexpr unsigned stride=256;
-    const auto up = CTFontGetAscent(font), down = CTFontGetDescent(font);
+    const auto up = symbols ? CGFloat(em) : CTFontGetAscent(font);
+    const auto down = symbols ? CGFloat(0) : CTFontGetDescent(font);
     if (!(up > 0 && up <= 128 && down >= 0 && down <= 128)) return false;
     int ascent = int(std::round(up)), descent = int(std::round(down));
-    Table(face,'VDMX').Vertical(em,ascent,descent);
+    if (!symbols) Table(face,'VDMX').Vertical(em,ascent,descent);
     const int height = ascent+descent;
     if (ascent <= 0 || descent < 0 || height < int(em) || height > 128) return false;
     const Table hdmx(face,'hdmx');
     const auto glyphs = CGFontGetNumberOfGlyphs(face);
     // CoreText can replace unsupported fonts. Never mix a host glyph map
     // with advances from the supplied guest face.
-    if (!glyphs || glyphs > 65535 || glyphs != size_t(CTFontGetGlyphCount(font))) return false;
+    if (!glyphs || glyphs > 65535 || (!symbols && glyphs != size_t(CTFontGetGlyphCount(font)))) return false;
     const auto *widths = hdmx.Widths(em,glyphs);
     UniChar chars[count];
     CGGlyph glyph[count]{};
     CGSize advances[count]{};
-    for (unsigned i=0; i<count; ++i) chars[i]=Character(first+i);
-    CTFontGetGlyphsForCharacters(font,chars,glyph,count);
-    if (!glyph['?'-first] || glyph['?'-first] >= glyphs) return false;
-    for (auto &g : glyph) if (!g || g >= glyphs) g=glyph['?'-first];
-    if (!widths) {
+    if (symbols) {
+        std::copy_n(symbols+first,count,glyph);
+    } else {
+        for (unsigned i=0; i<count; ++i) chars[i]=Character(first+i);
+        CTFontGetGlyphsForCharacters(font,chars,glyph,count);
+        if (!glyph['?'-first] || glyph['?'-first] >= glyphs) return false;
+        for (auto &g : glyph) if (!g || g >= glyphs) g=glyph['?'-first];
+    }
+    if (!symbols && !widths) {
         CTFontGetAdvancesForGlyphs(font,kCTFontOrientationHorizontal,glyph,advances,count);
         for (auto advance : advances)
             if (!(advance.width >= 0 && advance.width <= stride)) return false;
@@ -104,6 +131,10 @@ inline bool Strike(CGFontRef face, CTFontRef font, const char *file, const char 
     CGContextSetShouldAntialias(context,false);
     CGContextSetShouldSubpixelPositionFonts(context,false);
     CGContextSetGrayFillColor(context,1,1);
+    if (symbols) {
+        CGContextSetFont(context,face);
+        CGContextSetFontSize(context,em);
+    }
 
     // FNT 3.0 stores variable-width glyphs in columns of eight pixels,
     // top row first. Measurement and drawing share the same integer widths.
@@ -116,11 +147,18 @@ inline bool Strike(CGFontRef face, CTFontRef font, const char *file, const char 
     unsigned widest=0, letters=0;
     for (unsigned i=0; i<count; ++i) {
         const unsigned code = first+i;
-        const unsigned width = widths ? widths[glyph[i]] : unsigned(std::round(advances[i].width));
+        const unsigned width = symbols ? (glyph[i] ? em : 0) :
+                               widths ? widths[glyph[i]] : unsigned(std::round(advances[i].width));
         widest = std::max(widest,width);
         if ((code>='A' && code<='Z') || (code>='a' && code<='z')) letters += width;
         std::fill(pixels.begin(),pixels.end(),0);
-        CTFontDrawGlyphs(font,glyph+i,&baseline,1,context);
+        if (symbols) {
+            // CTFontDrawGlyphs would address the replacement font.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            if (glyph[i]) CGContextShowGlyphsAtPositions(context,glyph+i,&baseline,1);
+#pragma clang diagnostic pop
+        } else CTFontDrawGlyphs(font,glyph+i,&baseline,1,context);
         const unsigned offset = unsigned(fnt.size());
         word(table+6*i,width);
         dword(table+6*i+2,offset);
@@ -134,9 +172,10 @@ inline bool Strike(CGFontRef face, CTFontRef font, const char *file, const char 
     word(0,0x300); dword(2,unsigned(fnt.size()));
     word(0x44,Gdi::DpiMulDiv(em,72,dpi)); word(0x46,dpi); word(0x48,dpi);
     word(0x4a,ascent); word(0x4c,height-em); word(0x53,weight);
-    word(0x58,height); fnt[0x5a]=0x21; // variable-pitch Swiss
-    word(0x5b,(letters+26)/52); word(0x5d,widest);
-    fnt[0x5f]=first; fnt[0x60]=255; fnt[0x61]='?'-first;
+    fnt[0x55]=symbols ? 2 : 0; // SYMBOL_CHARSET or ANSI_CHARSET
+    word(0x58,height); fnt[0x5a]=symbols ? 0x31 : 0x21;
+    word(0x5b,symbols ? em : (letters+26)/52); word(0x5d,widest);
+    fnt[0x5f]=first; fnt[0x60]=255; fnt[0x61]=symbols ? 0 : '?'-first;
     word(0x63,(widest+7)/8); dword(0x69,face_at); dword(0x71,bits);
     dword(0x76,2); dword(table+6*count+2,unsigned(fnt.size()));
     return GdiFonts::InstallFnt(file,fnt.data(),unsigned(fnt.size()),true,em);
@@ -160,12 +199,16 @@ inline void Install(XpLuna::ReadFont read)
         CGDataProviderRelease(provider);
         if (!face) return;
         auto actual = CGFontCopyPostScriptName(face);
-        if (actual && CFEqual(expected,actual)) {
+        CGGlyph symbols[256]{};
+        // Marlett's symbol-only name table has no CoreText PostScript name.
+        const bool supported = expected ? actual && CFEqual(expected,actual) : MarlettGlyphs(face,symbols);
+        if (supported) {
             bool done[129]{};
             for (const int em : sizes) {
                 if (em<=0 || em>128 || done[em]) continue;
                 done[em]=true;
-                if (auto font = CTFontCreateWithGraphicsFont(face,em,nullptr,nullptr)) {
+                if (!expected) Strike(face,nullptr,file,name,weight,unsigned(em),symbols);
+                else if (auto font = CTFontCreateWithGraphicsFont(face,em,nullptr,nullptr)) {
                     Strike(face,font,file,name,weight,unsigned(em));
                     CFRelease(font);
                 }
@@ -180,6 +223,7 @@ inline void Install(XpLuna::ReadFont read)
         tahoma.push_back(Gdi::PointsToPixels(size.points[1]));
         tahoma.push_back(Gdi::PointsToPixels(size.points[2]));
     }
+    family("marlett.ttf",nullptr,"Marlett",400,{9,10,11,12,13,14,16});
     family("tahoma.ttf",CFSTR("Tahoma"),"Tahoma",400,tahoma);
     if (GdiFonts::Installed("tahoma.ttf"))
         family("tahomabd.ttf",CFSTR("Tahoma-Bold"),"Tahoma",700,tahoma);

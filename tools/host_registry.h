@@ -81,6 +81,7 @@ inline bool Start(FILE *output = stdout, bool xp_profile = false, bool xp_only =
                 const bool imaging = xp_only && image(XpDisplay::viewer) && image(XpDisplay::imaging);
                 if (ReadGuestFile(session,"C:\\WINDOWS\\system32\\config\\software",file) &&
                     HostXpRegistry::Software(file,nt,imaging)) {
+                    if (xp_only) HostXpRegistry::InstalledPrograms(HostXpRegistry::Hive(file),nt);
                     if (ReadGuestFile(session,"C:\\WINDOWS\\system32\\config\\system",file))
                         HostXpRegistry::System(file,nt);
                     if (xp_only && !XpNt::service_count) return false;
