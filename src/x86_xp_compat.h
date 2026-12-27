@@ -8,6 +8,7 @@
 namespace XpCompat
 {
 inline constexpr char Rundll[] = "C:\\WINDOWS\\system32\\rundll32.exe";
+inline constexpr char Verifier[] = "C:\\WINDOWS\\system32\\verclsid.exe";
 inline constexpr char Control[] = "C:\\WINDOWS\\system32\\control.exe";
 inline constexpr char Winver[] = "C:\\WINDOWS\\system32\\winver.exe";
 inline constexpr char Pinball[] = "C:\\Program Files\\Windows NT\\Pinball\\PINBALL.EXE";

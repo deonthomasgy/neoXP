@@ -280,6 +280,28 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging
     auto version = hive.root;
     for (const char *key : {"Microsoft","Windows","CurrentVersion"}) version = hive.child(version,key);
     const auto explorer = hive.child(version,"Explorer");
+    // XP SHELL32 asks URLMON about local shell verbs before displaying
+    // My Documents. Let XP decide using the installed local-machine zone.
+    auto settings = [&](View root, const char *prefix) {
+        for (const auto *name : {"Microsoft","Windows","CurrentVersion","Internet Settings"})
+            root = hive.child(root,name);
+        for (const auto *group : {"Zones","Lockdown_Zones"}) {
+            const auto zone = hive.child(hive.child(root,group),"0");
+            for (const char *name : {"Flags","1806"}) {
+                const auto value = hive.value(zone,name,4);
+                if (value.n != 4 || profile.shell_count >= sizeof profile.shell / sizeof(Entry)) continue;
+                auto &entry = profile.shell[profile.shell_count++];
+                entry = {};
+                std::snprintf(entry.path,sizeof entry.path,
+                    "%s\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\%s\\0",prefix,group);
+                entry.type = 4;
+                entry.name = name;
+                std::memcpy(entry.text,value.p,4);
+            }
+        }
+    };
+    settings(hive.child(hive.root,"Policies"),"Software\\Policies");
+    settings(hive.root,"Software");
     const auto common = hive.child(explorer,"Shell Folders");
     constexpr char userFolders[] = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
     field(common,userFolders,"Common Start Menu","C:\\Documents and Settings\\All Users\\Start Menu");
@@ -390,6 +412,12 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging
     handler(bin,"PropertySheetHandlers",bin);
     handler("{450D8FBA-AD25-11D0-98A8-0800361B1103}","PropertySheetHandlers",
             "{4a7ded0a-ad25-11d0-98a8-0800361b1103}");
+    const auto documents = hive.child(hive.child(ids,"{4a7ded0a-ad25-11d0-98a8-0800361b1103}"),
+                                      "InProcServer32");
+    constexpr char server[] =
+        "Software\\Classes\\CLSID\\{4a7ded0a-ad25-11d0-98a8-0800361b1103}\\InProcServer32";
+    field(documents,server,"","C:\\WINDOWS\\system32\\mydocs.dll");
+    field(documents,server,"ThreadingModel","Apartment");
     // These two marker keys let XP's own Shell Link provide the default
     // verb for a shortcut. Never import arbitrary extension handlers.
     constexpr char link[] = "{00021401-0000-0000-C000-000000000046}";

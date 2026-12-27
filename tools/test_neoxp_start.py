@@ -107,6 +107,16 @@ def check(host, machine):
     check_document(log, note, link=True)
     print('PASS Win+R, unsupported application and retry with a quoted shortcut', flush=True)
 
+    log, (prompt, calc, done) = run('3.8:key=52', '4.9:tops=1', '5.2:type=calc',
+        '5.8:key=0d', '7.6:tops=1', '8.1:close=Calculator', '9.3:tops=1', '10:menu=quit')
+    foreground(prompt, '#32770', 'Run')
+    foreground(calc, 'SciCalc', 'Calculator')
+    foreground(done, 'Progman')
+    process(log, r'C:\WINDOWS\system32\calc.exe')
+    if 'class=#32770 title=Shortcut' in log:
+        raise AssertionError('The Run mnemonic opened the create shortcut prompt')
+    print('PASS Start R, Run, single launch and desktop focus', flush=True)
+
     log, (menu, note) = run('3.8:click=96,678', '4.7:tops=2', '5:key=5a', '7.6:tops=2', '8.2:menu=quit')
     if not any(w['visible'] and w['class'] == 'BaseBar' for w in menu['windows']):
         raise AssertionError('Missing Programs menu')

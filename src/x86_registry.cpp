@@ -168,6 +168,10 @@ unsigned Application::RegistryCall(ApiName name, const unsigned *a)
             return 87;
         }
         result = store.Set(key, ReadString(a[1]), a[3], bytes, size);
+        if (!result && XpRuntime::standalone && xp_compatibility && !Arm64Process() &&
+            a[3] == 3 && a[1] && !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
+            (!strncasecmp(ReadString(a[1]), "ItemPos", 7) || !strcasecmp(ReadString(a[1]), "ColInfo")))
+            XpExplorerApi("XPDesktopViewMode", &key);
         if (!result)
             GuestRegistryWrite(key, ReadString(a[1]));
         if (!result && log)

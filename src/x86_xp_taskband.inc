@@ -32,6 +32,13 @@
             const int code = int(notify[2]);
             if (code == -109 || code == -111) // LVN_BEGINDRAG or LVN_BEGINRDRAG
                 return XpExplorerApi("XPDesktopDrag",a);
+            if (code == -155) { // LVN_KEYDOWN
+                unsigned short key = 0;
+                if (!read(a[3]+12,&key,sizeof key) || key != 0x5d) return 0;
+                // VK_APPS uses the same keyboard anchor as Shift+F10.
+                User::PostMessage(notify[0],0x7b,notify[0],~0u);
+                return 1;
+            }
             if (code == -3 || code == -4) return 1;
             if (code != -114 || !read(a[3]+12,notify+3,4) || notify[3] == ~0u) return 0;
             unsigned item[16] = {4,notify[3]}; // LVIF_PARAM
@@ -85,11 +92,19 @@
         unsigned hdr[4] = {};
         if (!a[3] || !virtual_memory.Access(a[3], 12, false) || !Read(a[3], hdr, 12)) return 0;
         const int code = int(hdr[2]);
-        if (code != -2 && code != -4 && code != -114) return 0; // NM_CLICK, NM_RETURN, LVN_ITEMACTIVATE
+        // An accelerator runs a second pass through XP's DV2 host once
+        // Explorer has matched the mnemonic and focused its list item.
+        // Use that selection, leaving character matching to Explorer.
+        const bool accelerator = XpRuntime::standalone && code == 207 &&
+            hdr[0] == User::Parent(a[0]) && XpLuna::Class(hdr[0],"DV2ControlHost") &&
+            virtual_memory.Access(a[3],32,false) && (Read32(a[3]+28) & 0xffff) == 0x406;
+        if (accelerator) hdr[0] = User::GetFocus();
+        // NM_CLICK, NM_RETURN or LVN_ITEMACTIVATE
+        else if (code != -2 && code != -4 && code != -114) return 0;
         if (User::Parent(hdr[0]) != a[0]) return 0;
         User::GetClassName(hdr[0], host, sizeof host);
         if (strcmp(host, "SysListView32")) return 0;
-        if (code == -4) {
+        if (code == -4 || accelerator) {
             const unsigned focus[] = {hdr[0], 0x100c, ~0u, 1}; // LVM_GETNEXTITEM, LVNI_FOCUSED
             hdr[3] = Api("SendMessageA", focus);
         } else if (!virtual_memory.Access(a[3], sizeof hdr, false) || !Read(a[3]+12, &hdr[3], 4)) return 0;

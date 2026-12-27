@@ -216,6 +216,13 @@ int main(int argc, char **argv) {
                         '-o', str(test)], check=True)
         subprocess.run([test], check=True)
 
+    def test_xp_shared_counter_descriptor(self):
+        test = self.work / 'test_xp_descriptor'
+        subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        '-I', str(TOOLS.parent / 'src'), str(TOOLS / 'test_xp_descriptor.cpp'),
+                        '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
     def test_xp_ole_clipboard(self):
         test = self.work / 'test_xp_clipboard'
         subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',

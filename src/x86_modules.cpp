@@ -143,6 +143,7 @@ unsigned Application::SearchModuleFile(const char *name, char (&path)[260], char
         // imports use the runtime providers, as does Explorer when CONTROL
         // starts it with SYSTEM32 as the inherited working directory.
         const bool shell = xp_compatibility && (XpCompat::SystemLauncher(modules[0].path) ||
+                                               Same(modules[0].path,XpCompat::Verifier) ||
                                                Same(modules[0].path,"C:\\WINDOWS\\explorer.exe"));
         if (!shell || !Same(directory,"C:\\WINDOWS\\system32"))
             locations[count++] = directory;
@@ -346,6 +347,7 @@ bool Application::XpShellClient()
     if (!XpRuntime::standalone || !xp_compatibility || Arm64Process()) return false;
     // WINVER is a second entry point to the shell's About Windows dialog.
     return Same(modules[0].path,"C:\\WINDOWS\\explorer.exe") || Same(modules[0].path,XpCompat::Winver) ||
+           Same(modules[0].path,XpCompat::Verifier) ||
            (XpCompat::Launcher(modules[0].path) &&
             (FindModule(XpDisplay::panel) != Missing ||
              FindModule("C:\\WINDOWS\\system32\\sysdm.cpl") != Missing));
@@ -358,6 +360,7 @@ unsigned Application::LoadModule(const char *input, unsigned parent)
     if (input && XpShellClient()) {
         if (Same(input, "browseui.dll")) input = "C:\\WINDOWS\\system32\\browseui.dll";
         if (Same(input, "linkinfo.dll")) input = "C:\\WINDOWS\\system32\\linkinfo.dll";
+        if (Same(input, "version.dll")) input = "C:\\WINDOWS\\system32\\version.dll";
         if (Same(input, "comctl32.dll")) input = "C:\\WINDOWS\\system32\\comctl32.dll";
         if (Same(input, "shlwapi.dll")) input = "C:\\WINDOWS\\system32\\shlwapi.dll";
         if (Same(input, "shell32.dll")) input = "C:\\WINDOWS\\system32\\shell32.dll";
@@ -725,6 +728,9 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
          Same(importer, "C:\\WINDOWS\\system32\\msvcp60.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\msvcrt.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\linkinfo.dll") ||
+         Same(importer, "C:\\WINDOWS\\system32\\version.dll") ||
+         Same(importer, "C:\\WINDOWS\\system32\\mydocs.dll") ||
+         Same(importer, "C:\\WINDOWS\\system32\\urlmon.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\comctl32.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\shell32.dll") ||
          Same(importer, "C:\\WINDOWS\\system32\\shlwapi.dll") ||
@@ -749,6 +755,12 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
         }
         if (Same(dll, "NTDLL.DLL") && name && !strcmp(name, "RtlUnwind"))
             return app.NativeProcedure("KERNEL32.DLL", name, 0, address, false);
+        if (Same(dll, "NTDLL.DLL") && name &&
+            (!strcmp(name,"wcslen") || !strcmp(name,"_wcsicmp"))) {
+            // NTDLL exports these CRT routines with the same x86 cdecl ABI.
+            *address = app.XpCrtImport("MSVCRT.DLL", name, 0);
+            return *address != 0;
+        }
         if (!binding || Same(dll, "OLE32.DLL") || Same(dll, "OLEAUT32.DLL") ||
                  (Same(dll, "GDI32.DLL") && name && (!strcmp(name,"MaskBlt") || !strcmp(name,"CreateFontW")) &&
                   Same(importer, "C:\\WINDOWS\\system32\\comctl32.dll")) ||

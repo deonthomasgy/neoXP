@@ -34,6 +34,7 @@ struct Application {
     unsigned temporary = 0, last_error = 0;
     unsigned local_bytes = 0, locks = 0;
     bool cancel = false, read_only = false;
+    unsigned changes = 0;
     struct EditHandle { unsigned hwnd, memory; bool blocked = false; } edit_handles[2] = {};
     bool Read(unsigned p, void *data, unsigned size) {
         if (p >= sizeof memory || size > sizeof memory - p) return false;
@@ -100,11 +101,39 @@ struct Application {
         return Store(args[0], frame, sizeof frame);
     }
     unsigned XpExplorerApi(ApiName name, const unsigned *a) {
+        if (API_IS(name,"XPDesktopChanged")) {
+            assert(!strcmp(ReadString(a[0]),"One"));
+            if (a[1]) assert(!strcmp(ReadString(a[1]),"Two"));
+            ++changes;
+            return 1;
+        }
         assert(API_IS(name,"XPLinkDirectory") && a[0] == 3000);
         assert(!strcmp(ReadString(a[1]),"program.lnk"));
         return Store(a[3],"C:\\Fixture",11);
     }
     unsigned Api(const char *name, const unsigned *a) {
+        if (!strcmp(name,"FindFirstChangeNotificationA")) {
+            assert(!strcmp(ReadString(a[0]),"One") && a[1] == 1 && a[2] == 0x17);
+            if (read_only) { last_error = 3; return ~0u; }
+            return 0x60002008;
+        }
+        if (!strcmp(name,"GetFullPathNameA")) {
+            assert(!strcmp(ReadString(a[0]),"One") && a[1] >= 7);
+            const unsigned leaf = a[2]+3;
+            assert(Store(a[2],"C:\\One",7) && (!a[3] || Store(a[3],&leaf,4)));
+            return 6;
+        }
+        if (!strcmp(name,"GetLongPathNameA") || !strcmp(name,"GetShortPathNameA")) {
+            assert(!strcmp(ReadString(a[0]),"One") && a[2] >= 4);
+            assert(Store(a[1],!strcmp(name,"GetLongPathNameA") ? "One" : "ONE",4));
+            return 3;
+        }
+        if (!strcmp(name,"CreateDirectoryA") || !strcmp(name,"MoveFileA") ||
+            !strcmp(name,"RemoveDirectoryA")) {
+            assert(!strcmp(ReadString(a[0]),"One"));
+            if (!strcmp(name,"MoveFileA")) assert(!strcmp(ReadString(a[1]),"Two"));
+            return !read_only;
+        }
         if (!strcmp(name,"CreateFileA")) {
             assert(!strcmp(ReadString(a[0]),"program.lnk"));
             return 0x100 + a[2];
@@ -133,6 +162,8 @@ struct Application {
                 assert(!strcmp(ReadString(a[1]),"rundll32 shell32.dll,Control_RunDLL sysdm.cpl"));
             else if (!strcmp(ReadString(a[0]),"C:\\WINDOWS\\system32\\control.exe"))
                 assert(!strcmp(ReadString(a[1]),"control sysdm.cpl"));
+            else if (!strcmp(ReadString(a[0]),"C:\\WINDOWS\\system32\\verclsid.exe"))
+                assert(!strcmp(ReadString(a[1]),"verclsid.exe"));
             else {
                 assert(!strcmp(ReadString(a[0]), "C:\\WINDOWS\\explorer.exe"));
                 assert(!strcmp(ReadString(a[1]), "explorer.exe /idlist,:12:1,"));
@@ -421,7 +452,46 @@ int main()
     unsigned menu[16] = {3,45,12,app.ThreadId()};
     assert(!app.XpUnicodeApi("SetWindowsHookExW",menu,result));
     assert(!app.XpUnicodeApi("CreateProcessW",create,result));
+    unsigned watch[16] = {3000,1,0x17};
+    assert(!app.XpUnicodeApi("FindFirstChangeNotificationW",watch,result));
     XpRuntime::standalone = true;
+    unsigned directory[16] = {3000};
+    assert(app.Store(3000,u"One",8));
+    assert(app.XpUnicodeApi("FindFirstChangeNotificationW",watch,result) && result == 0x60002008);
+    app.read_only = true;
+    assert(app.XpUnicodeApi("FindFirstChangeNotificationW",watch,result) && result == ~0u && app.last_error == 3);
+    app.read_only = false;
+    assert(app.Store(3100,u"\x0101",4));
+    watch[0] = 3100;
+    assert(app.XpUnicodeApi("FindFirstChangeNotificationW",watch,result) && result == ~0u && app.last_error == 1113);
+    watch[0] = 0;
+    assert(app.XpUnicodeApi("FindFirstChangeNotificationW",watch,result) && result == ~0u && app.last_error == 87);
+    assert(!app.temporary);
+    unsigned absolute[16] = {3000,0,0,0};
+    assert(app.XpUnicodeApi("GetFullPathNameW",absolute,result) && result == 7);
+    absolute[1] = 6;
+    absolute[2] = 3150;
+    absolute[3] = 3170;
+    assert(app.XpUnicodeApi("GetFullPathNameW",absolute,result) && result == 7);
+    absolute[1] = 7;
+    unsigned part = 0;
+    assert(app.XpUnicodeApi("GetFullPathNameW",absolute,result) && result == 6);
+    assert(!memcmp(app.memory+3150,u"C:\\One",14) && app.Read(3170,&part,4) && part == 3156);
+    unsigned longName[16] = {3000,3150,4};
+    assert(app.XpUnicodeApi("GetLongPathNameW",longName,result) && result == 3);
+    assert(!memcmp(app.memory+3150,u"One",8));
+    assert(app.XpUnicodeApi("GetShortPathNameW",longName,result) && result == 3);
+    assert(!memcmp(app.memory+3150,u"ONE",8));
+    assert(app.XpUnicodeApi("CreateDirectoryW",directory,result) && result && app.changes == 1);
+    app.read_only = true;
+    assert(app.XpUnicodeApi("RemoveDirectoryW",directory,result) && !result && app.changes == 1);
+    app.read_only = false;
+    directory[1] = 3100;
+    assert(app.Store(3100,u"Two",8));
+    assert(app.XpUnicodeApi("MoveFileW",directory,result) && result && app.changes == 2);
+    assert(app.Store(3100,u"\x0101",4));
+    assert(app.XpUnicodeApi("MoveFileW",directory,result) && !result && app.last_error == 1113);
+    assert(app.changes == 2 && !app.temporary);
     const char16_t path[] = u"program.lnk";
     assert(app.Store(3000,path,sizeof path));
     unsigned fileArgs[16] = {3000,0x80000000,5,0,3};
@@ -455,6 +525,12 @@ int main()
     constexpr char16_t parameters[] = u"control sysdm.cpl";
     assert(app.Store(2000,control,sizeof control) && app.Store(2100,parameters,sizeof parameters));
     assert(app.XpUnicodeApi("CreateProcessW",create,result) && result && !app.temporary);
+    constexpr char16_t verifier[] = u"C:\\WINDOWS\\system32\\verclsid.exe";
+    constexpr char16_t otherVerifier[] = u"C:\\Temp\\verclsid.exe";
+    assert(app.Store(2000,verifier,sizeof verifier) && app.Store(2100,u"verclsid.exe",26));
+    assert(app.XpUnicodeApi("CreateProcessW",create,result) && result && !app.temporary);
+    assert(app.Store(2000,otherVerifier,sizeof otherVerifier));
+    assert(app.XpUnicodeApi("CreateProcessW",create,result) && !result && app.last_error == 50 && !app.temporary);
     assert(app.Store(2000,u"C:\\Other.exe",26));
     assert(app.XpUnicodeApi("CreateProcessW",create,result) && !result && app.last_error == 50 && !app.temporary);
     unsigned extract[16] = {2000,0,2250,0,1};

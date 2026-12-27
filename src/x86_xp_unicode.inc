@@ -136,6 +136,19 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         if (!narrow(a[5], false, ~0u, true)) return false;
         ansi = "CreateFileMappingA";
         break;
+    API_CASE("FindFirstChangeNotificationW") {
+        // XP's notification worker waits on every handle except
+        // INVALID_HANDLE_VALUE. The 9x Unicode stub returns zero, which
+        // breaks that wait and tears down the worker while it is in use.
+        if (!XpRuntime::standalone) return false;
+        if (!a[0] || !narrow(a[0],false,~0u,true)) {
+            last_error = a[0] ? 1113 : 87;
+            result = ~0u;
+            return true;
+        }
+        ansi = "FindFirstChangeNotificationA";
+        break;
+    }
     API_CASE("FindFirstFileW")
     API_CASE("FindNextFileW") {
         const bool first = API_IS(name, "FindFirstFileW");
@@ -167,6 +180,41 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
                API_IS(name,"SetFileAttributesW") ? "SetFileAttributesA" : "CreateDirectoryExA";
         break;
     }
+    API_CASE("GetLongPathNameW")
+    API_CASE("GetShortPathNameW")
+    API_CASE("GetFullPathNameW") {
+        // URLMON canonicalizes local shell paths before evaluating the
+        // installed zone policy. Translate the returned filename pointer
+        // back into the caller's UTF-16 buffer, never into scratch space.
+        result = 0;
+        const bool full = API_IS(name,"GetFullPathNameW");
+        const unsigned dest = a[full ? 2 : 1], capacity = a[full ? 1 : 2], leaf = full ? a[3] : 0;
+        if (!a[0] || (capacity && !dest)) { last_error = 87; return true; }
+        if (!narrow(a[0],false,~0u,true)) { last_error = 1113; return true; }
+        const unsigned out = scratch.Make(264);
+        if (!out) { last_error = 8; return true; }
+        unsigned part = 0;
+        if (leaf && !Store(out+260,&part,4)) { last_error = 87; return true; }
+        const unsigned args[16] = {a[0],full ? 260u : out,full ? out : 260u,leaf ? out+260 : 0};
+        const unsigned size = Api(full ? "GetFullPathNameA" :
+            API_IS(name,"GetLongPathNameW") ? "GetLongPathNameA" : "GetShortPathNameA",args);
+        if (!size) return true;
+        if (size >= 260) { last_error = 206; return true; }
+        if (size >= capacity) { result = size+1; return true; }
+        if (!virtual_memory.Access(dest,2*(size+1),true) ||
+            (leaf && !virtual_memory.Access(leaf,4,true))) { last_error = 87; return true; }
+        if (leaf && (!Read(out+260,&part,4) || (part && part-out > size))) {
+            last_error = 87;
+            return true;
+        }
+        if (part) part = dest+2*(part-out);
+        if (!widen(dest,out,size+1) || (leaf && !Store(leaf,&part,4))) {
+            last_error = 87;
+            return true;
+        }
+        result = size;
+        return true;
+    }
     API_CASE("CreateDirectoryW")
     API_CASE("RemoveDirectoryW")
     API_CASE("MoveFileW") {
@@ -185,7 +233,12 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         }
         ansi = move ? "MoveFileA" :
                API_IS(name,"CreateDirectoryW") ? "CreateDirectoryA" : "RemoveDirectoryA";
-        break;
+        result = Api(ansi,a);
+        if (result && XpRuntime::standalone && !strcasecmp(modules[0].path,"C:\\WINDOWS\\explorer.exe")) {
+            const unsigned changed[] = {a[0],move ? a[1] : 0};
+            XpExplorerApi("XPDesktopChanged",changed);
+        }
+        return true;
     }
     API_CASE("CreateFileW")
     API_CASE("GetFileAttributesW")

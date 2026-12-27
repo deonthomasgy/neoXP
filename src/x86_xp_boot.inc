@@ -5,6 +5,8 @@
 // XP-only import table in x86_xp_boot_imports.inc.
 #include "x86_xp_stream.inc"
 #include "x86_xp_folder.inc"
+#include "x86_xp_descriptor.inc"
+#include "x86_xp_station.inc"
     API_CASE("SaferGetPolicyInformation") {
         // No NT software restriction policy service is mounted. Report
         // an unsupported query without supplying a guest policy value.
@@ -496,6 +498,47 @@
             if (AnsiWide(static_cast<unsigned char>(atom[i])) != ch) { last_error = 1113; return 0; }
         }
         last_error = 87;
+        return 0;
+    }
+    API_CASE("GetVolumePathNameW") {
+        // Guest volumes have a single drive-letter root. Resolve a relative
+        // path against the caller's current directory without host access.
+        if (!a[0] || !a[1] || !a[2]) { last_error = 87; return 0; }
+        char path[260] = {}, absolute[260] = {};
+        for (unsigned i = 0; i < sizeof path; ++i) {
+            unsigned short ch = 0;
+            if (a[0] > ~0u-2*i-1 || !virtual_memory.Access(a[0]+2*i,2,false) ||
+                !Read(a[0]+2*i,&ch,2)) { last_error = 87; return 0; }
+            if (!ch) break;
+            if (i+1 == sizeof path) { last_error = 206; return 0; }
+            const unsigned byte = AnsiNarrow(ch);
+            if (AnsiWide(byte) != ch) { last_error = 1113; return 0; }
+            path[i] = char(byte);
+        }
+        const unsigned error = files.FullPath(path,absolute);
+        if (error || absolute[1] != ':' || !files.store.Drive(absolute[0])) {
+            last_error = error ? error : 3;
+            return 0;
+        }
+        if (a[2] < 4) { last_error = 234; return 0; }
+        const char16_t root[] = {char16_t(absolute[0]),':','\\',0};
+        if (!virtual_memory.Access(a[1],sizeof root,true) || !Store(a[1],root,sizeof root)) {
+            last_error = 87;
+            return 0;
+        }
+        return 1;
+    }
+    API_CASE("GetVolumeNameForVolumeMountPointW") {
+        // Folder Properties probes for a mount-manager volume GUID. The
+        // mounted store exposes drive letters but no NT mount points.
+        char16_t root[4] = {};
+        if (!a[0] || !a[1] || !a[2] || !virtual_memory.Access(a[0],sizeof root,false) ||
+            !Read(a[0],root,sizeof root) ||
+            !virtual_memory.Access(a[1],2,true)) last_error = 87;
+        else if (root[1] != ':' || root[2] != '\\' || root[3] ||
+                 (root[0] | 32) < 'a' || (root[0] | 32) > 'z' ||
+                 !files.store.Drive(char(root[0]))) last_error = 3;
+        else last_error = 50; // ERROR_NOT_SUPPORTED
         return 0;
     }
     API_CASE("GetDriveTypeW") {

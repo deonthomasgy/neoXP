@@ -135,7 +135,10 @@ void software() {
     auto folders = f.key("Shell Folders",{},{f.string("Common Programs",common),
                                             f.string("Common Start Menu","\\\\other\\menu")});
     auto explorer = f.key("Explorer",{folders});
-    auto windows = f.key("Windows",{f.key("CurrentVersion",{explorer})});
+    auto localZone = f.key("0",{},{f.number("1806",3),f.number("Flags",33),f.number("Other",1)});
+    auto otherZone = f.key("3",{},{f.number("1806",0)});
+    auto internet = f.key("Internet Settings",{f.key("Lockdown_Zones",{localZone,otherZone})});
+    auto windows = f.key("Windows",{f.key("CurrentVersion",{explorer,internet})});
     f.root(f.key("ROOT",{f.key("microsoft",{nt,windows},{},"lh"),classes},{},"ri"));
     XpNt::Profile p{};
     assert(Software(f.file,p) && p.count == 5);
@@ -161,9 +164,17 @@ void software() {
     assert(!shell("Software\\Classes\\cplfile\\shell\\cplopen\\command"));
     const char *folder = shell("Software\\Classes\\Folder\\shell\\open\\command");
     assert(folder && !strcmp(folder,"C:\\WINDOWS\\Explorer.exe /idlist,%I,%L"));
-    unsigned markers = 0, locations = 0;
+    unsigned markers = 0, locations = 0, policies = 0;
     for (unsigned i=0; i<p.shell_count; ++i) {
         const auto &entry = p.shell[i];
+        if (strstr(entry.path,"Internet Settings")) {
+            assert(strstr(entry.path,"Lockdown_Zones\\0") && entry.type == 4);
+            unsigned number = 0;
+            std::memcpy(&number,entry.text,sizeof number);
+            assert((!strcmp(entry.name,"1806") && number == 3) ||
+                   (!strcmp(entry.name,"Flags") && number == 33));
+            ++policies;
+        }
         if (!entry.name) {
             assert(strstr(entry.path,link) && !strstr(entry.path,"Unrelated"));
             ++markers;
@@ -173,7 +184,7 @@ void software() {
             ++locations;
         }
     }
-    assert(markers == 2 && locations == 1);
+    assert(markers == 2 && locations == 1 && policies == 2);
     const unsigned data = View{f.file.data(),unsigned(f.file.size())}.dword(Fixture::body(version)+8);
     f.put(Fixture::body(data),'6',2);
     XpNt::Profile other{};

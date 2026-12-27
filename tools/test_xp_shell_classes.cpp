@@ -62,4 +62,15 @@ int main()
     assert(XpShell::DesktopFolder(100,read) == 18);
     pidl[5] |= 1; // A child of a root item is not the desktop icon.
     assert(!XpShell::DesktopFolder(100,read));
+    assert(!XpShell::DesktopFile(100,read));
+    pidl[0] = 0x00310014;
+    assert(!XpShell::DesktopFile(100,read));
+    pidl[5] = 0;
+    assert(XpShell::DesktopFile(100,read));
+    pidl[0] = 0x00320014;
+    assert(XpShell::DesktopFile(100,read));
+    pidl[0] = 0x00310008;
+    assert(!XpShell::DesktopFile(100,read));
+    pidl[0] = 0x0032ffff;
+    assert(!XpShell::DesktopFile(100,read));
 }

@@ -2,6 +2,7 @@
 // Native objects and RAM-volume watcher for the implemented KERNEL32 routines.
 #include "x86_app.h"
 #include "win98_change_notification.h"
+#include "xp_runtime.h"
 #include <string.h>
 namespace X86
 {
@@ -218,7 +219,14 @@ unsigned Application::ChangeNotificationApi(ApiName name, const unsigned *a)
     if (API_IS(name,"FindNextChangeNotification"))
         return Win98ChangeNotification::Next(e, a[0]);
     if (API_IS(name,"FindFirstChangeNotificationW"))
+    {
+        if (XpRuntime::standalone && xp_compatibility) {
+            const unsigned wide[16] = {a[0],a[1],a[2]};
+            unsigned result = ~0u;
+            if (XpUnicodeApi(name,wide,result)) return result;
+        }
         return Win98ChangeNotification::FirstWide(e);
+    }
     // Replace the public read probe and its Win98 fault dispatch with native
     // guest-access validation; the original reads only the first path byte.
     if (a[0])

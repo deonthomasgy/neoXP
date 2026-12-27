@@ -5767,6 +5767,13 @@ unsigned Application::CallWindowProcedure(unsigned hwnd, unsigned message, unsig
     if (message == 0x4e && xp_compatibility && (XpLuna::enabled || XpRuntime::standalone) &&
         !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
         XpExplorerApi("XPStartNotify", arguments)) return 0;
+    // Save the desktop arrangement through the XP view's Refresh command
+    // after SHELL32 has finished sorting by name, size, type or date.
+    if (message == 0x111 && wp >= 0x7602 && wp <= 0x7605 && !lp &&
+        XpRuntime::standalone && xp_compatibility && !Arm64Process() &&
+        !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
+        XpLuna::Class(hwnd,"SHELLDLL_DefView") && XpLuna::Class(User::Parent(hwnd),"Progman"))
+        User::PostMessage(hwnd,0x111,0x7103,0);
     if((procedure>=0x71000001&&procedure<=0x71000004)||procedure==0x71000006||procedure==0x7100000a)return CommonMessage(hwnd,message,wp,lp,procedure);
     auto *dialog = FindDialog(hwnd);
     // The current window procedure owns dispatch, including an installed guest

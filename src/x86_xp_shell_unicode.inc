@@ -304,8 +304,11 @@
             if (!narrow(*p, false, ~0u, true)) { last_error = 1113; result = 0; return true; }
         if (!a[0]) return false;
         const char *exe = ReadString(a[0]);
+        // SHELL32 checks external property handlers through the installed
+        // verifier. Its result controls whether Explorer loads the server.
         if (strcasecmp(exe,"C:\\WINDOWS\\explorer.exe") && strcasecmp(exe,XpCompat::Rundll) &&
-            strcasecmp(exe,XpCompat::Control) && !XpCompat::DesktopProgram(exe)) {
+            strcasecmp(exe,XpCompat::Control) && strcasecmp(exe,XpCompat::Verifier) &&
+            !XpCompat::DesktopProgram(exe)) {
             // An installed executable may require unavailable NT services.
             // Return an ordinary failure to XP's ShellExecute so it keeps
             // its error dialog, focus and Run retry path.

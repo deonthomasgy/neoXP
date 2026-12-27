@@ -88,7 +88,57 @@
                 if (Store(mem,&pos,sizeof pos)) Send(list,0x1031,icon.index,mem); // LVM_SETITEMPOSITION32
             }
             if (Send(list,0x1037,0,0) & 0x80000) Send(list,0x1016,5,0); // LVS_EX_SNAPTOGRID
+            // The XP view saves its native, resolution-specific ItemPos
+            // list during Refresh. Wait until the drag notification returns.
+            User::PostMessage(User::Parent(list),0x111,0x7103,0);
         }
         Free(mem);
         return 1;
+    }
+    API_CASE("XPDesktopViewMode") {
+        // XP writes ColInfo and ItemPos on Refresh but omits Mode until
+        // logoff. A fresh session skips the saved positions without it.
+        // Use only the desktop's current shell bag and preserve its mode.
+        auto &store = registry.store;
+        const auto hkcu = store.roots[1];
+        unsigned root = 0, bag = 0, slot = 0;
+        bool created = false;
+        const Registry::Value *v = nullptr;
+        if (store.Open(hkcu,"Software\\Microsoft\\Windows\\Shell\\BagMRU",false,root,created) ||
+            store.Query(root,"NodeSlot",v) || !v || v->type != 4 || v->size != 4 || !v->data) return 0;
+        memcpy(&slot,v->data,4);
+        char path[96] = {};
+        snprintf(path,sizeof path,"Software\\Microsoft\\Windows\\Shell\\Bags\\%u\\Desktop",slot);
+        if (!store.Open(hkcu,path,false,bag,created) && bag == a[0] && store.Query(bag,"Mode",v) == 2) {
+            const unsigned mode = 1; // FVM_ICON
+            store.Set(bag,"Mode",4,&mode,sizeof mode);
+        }
+        return 0;
+    }
+    API_CASE("XPDesktopChanged") {
+        // The mounted drive has no NT change broker. Refresh the shell's
+        // desktop view for a successful change in its actual profile path.
+        const unsigned shell = ShellWindow();
+        if (!XpRuntime::standalone || !XpLuna::Class(shell,"Progman") ||
+            User::WindowProcess(shell) != process_id) return 0;
+        unsigned key = 0;
+        bool created = false;
+        const Registry::Value *value = nullptr;
+        if (registry.store.Open(registry.store.roots[1],
+                "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders",false,key,created) ||
+            registry.store.Query(key,"Desktop",value) || !value || value->type != 1 ||
+            !value->data || !value->size || value->size > 260 || value->data[value->size-1]) return 0;
+        char desktop[260] = {};
+        if (files.FullPath(reinterpret_cast<const char *>(value->data),desktop)) return 0;
+        auto inside = [&](unsigned name) {
+            char path[260] = {};
+            if (!name || files.FullPath(ReadString(name),path)) return false;
+            char *end = strrchr(path,'\\');
+            if (!end || !end[1]) return false;
+            *end = 0;
+            return !strcasecmp(path,desktop);
+        };
+        if (!inside(a[0]) && !inside(a[1])) return 0;
+        const unsigned view = User::FindWindowEx(shell,0,"SHELLDLL_DefView",nullptr);
+        return view && User::PostMessage(view,0x111,0x7103,0);
     }

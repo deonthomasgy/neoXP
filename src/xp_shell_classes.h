@@ -54,6 +54,7 @@ struct Class {
 inline constexpr char Shell[] = "C:\\WINDOWS\\system32\\shell32.dll";
 inline constexpr char Browser[] = "C:\\WINDOWS\\system32\\browseui.dll";
 inline constexpr char Web[] = "C:\\WINDOWS\\system32\\shdocvw.dll";
+inline constexpr char Urlmon[] = "C:\\WINDOWS\\system32\\urlmon.dll";
 
 inline constexpr Class Link(u"{00021401-0000-0000-c000-000000000046}", Shell);
 inline constexpr Class ImageExtractor(u"{3f30c968-480a-4c6c-862d-efc0897bb84b}", XpDisplay::viewer);
@@ -90,6 +91,9 @@ inline constexpr Class Installed[] = {
     Network,
     RecycleBin,
     {u"{d969a300-e7ff-11d0-a93b-00a0c90f2719}", Shell}, // New menu
+    {u"{d912f8cf-0396-4915-884e-fb425d32943b}", Shell}, // Property Helper Object
+    {u"{7b8a2d94-0ac9-11d1-896c-00c04fb6bfc4}", Urlmon}, // Internet Security Manager
+    {u"{7b8a2d95-0ac9-11d1-896c-00c04fb6bfc4}", Urlmon}, // Internet Zone Manager
     {u"{4a7ded0a-ad25-11d0-98a8-0800361b1103}", "C:\\WINDOWS\\system32\\mydocs.dll"},
     {u"{01e04581-4eee-11d0-bfe9-00aa005b4383}", Browser}, // Address Bar
 };
