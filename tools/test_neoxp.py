@@ -223,6 +223,15 @@ int main(int argc, char **argv) {
                         '-o', str(test)], check=True)
         subprocess.run([test], check=True)
 
+    def test_xp_start_dialog(self):
+        test = self.work / 'test_xp_start_dialog'
+        src = TOOLS.parent / 'src'
+        subprocess.run(['c++', '-std=c++17', '-I', str(src),
+                        str(TOOLS / 'test_xp_start_dialog.cpp'), str(src / 'files.cpp'),
+                        str(src / 'dialog_template.cpp'), str(src / 'system_tree.cpp'),
+                        str(src / 'volume.cpp'), '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
     def test_xp_stream(self):
         test = self.work / 'test_xp_stream'
         subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',

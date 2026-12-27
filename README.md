@@ -82,10 +82,12 @@ Explorer loads XP's own `shell32.dll`, `shlwapi.dll`, `comctl32.dll`, `browseui.
 - Open **My Computer → Local Disk (C:)** to browse the extracted installation.
 - Open **Start → All Programs → Games → Minesweeper** or use the Calculator, Minesweeper and Notepad pins. XP's own shell merges shared and personal shortcuts and opens the installed links. The Pinball executable opens and closes, though full gameplay and audio are untested.
 - Choose **Start → Run** and enter `calc`, `winmine`, `notepad`, `pinball`, `sysdm.cpl` or `desk.cpl`. XP handles command lookup and error messages. The host currently accepts a limited set of guest programs.
+- Choose **Start → Search** to find a file by name or wildcard on C. Open a text file from the results to read it in XP Notepad. **Help and Support** opens the offline lessons from the installed Windows XP Tour.
+- Open **Start → Control Panel** or **Printers and Faxes**. The printer folder opens without a running print spooler. Printing is unavailable.
 - Right-click **My Computer → Properties** to check the XP edition, service pack and virtual hardware.
 - Right-click the desktop and select **Properties**. Choose **Desktop** to preview a wallpaper such as **Autumn** and click **OK**. XP's installed image libraries handle JPEG wallpapers. Choose **Settings** to change the resolution and confirm the change to keep it.
 
-All Programs lists the installed shortcuts, including programs that cannot run yet. My Pictures and My Music use icons when thumbnails are unavailable. Folder navigation, Control Panel, networking and some desktop commands remain incomplete. Save your work and quit neoXP with **Command–Q**.
+All Programs lists the installed shortcuts, including programs that cannot run yet. Run lets you correct a command after a failed launch. My Pictures supports JPEG, PNG and BMP thumbnails. Tiles currently use large icons. Several Control Panel items, networking and some desktop commands remain incomplete. Save your work and quit neoXP with **Command–Q**.
 
 The host reads the XP shell mapping from the SOFTWARE hive and the startup and shutdown sound selections from XP's local user hives. It supports WAV files in the guest's `Windows\Media` folder. Discs mounted by macOS stay outside the guest until you select **Machine → Mount ISO or folder as CD-ROM** or use `--cdrom`.
 

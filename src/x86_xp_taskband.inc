@@ -106,27 +106,36 @@
         const auto place = startPlace(item[8]);
         const auto command = place.command;
         if (command == XpStart::Action::Folder) return 0; // Explorer's own namespace handler
-        if (command == XpStart::Action::ControlPanel) {
+        if (command == XpStart::Action::None) return 0;
+        if (command == XpStart::Action::ControlPanel || command == XpStart::Action::Printers) {
             if (!XpRuntime::standalone) return 0;
             // The /idlist shared block loses virtual children of Computer.
-            // Use the parsing name understood by the installed Explorer,
+            // Use the parsing names understood by the installed Explorer,
             // as XP's control.exe does for its bare command.
             const unsigned open = ModuleProcedure(FindModule("SHELL32.DLL"),"ShellExecuteA",0);
             const unsigned file = String("C:\\WINDOWS\\explorer.exe");
-            const unsigned target = String("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\::{21EC2020-3AEA-1069-A2DD-08002B30309D}");
+            constexpr char panel[] = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\::{21EC2020-3AEA-1069-A2DD-08002B30309D}";
+            const std::string path = command == XpStart::Action::ControlPanel ? panel :
+                std::string(panel) + "\\::{2227A280-3AEA-1069-A2DE-08002B30309D}";
+            const unsigned target = String(path.c_str());
             const unsigned args[] = {0,0,file,target,0,1};
             const bool shown = open && file && target && Call(open,args,6)>32;
             if (file) Free(file);
             if (target) Free(target);
             return shown ? 1 : unsupported();
         }
-        if (XpRuntime::standalone && place.icon && command != XpStart::Action::Run)
-            return unsupported();
-        if (command == XpStart::Action::None || command == XpStart::Action::Printers) return 0;
         const unsigned tray = User::FindWindow("Shell_TrayWnd", nullptr);
         if (!tray || User::WindowProcess(tray) != process_id) return 0;
         if (command == XpStart::Action::Run)
             return User::PostMessage(tray, 0x111, 0x191, 0); // The classic shell's Run command.
+        if (XpRuntime::standalone) {
+            const unsigned worker = XpExplorerImport("NEOXP.EXPLORER","XPStartWorker",0);
+            const unsigned request[] = {0,0,worker,unsigned(command),0,0};
+            const unsigned thread = worker ? CreateThread(request) : 0;
+            if (!thread) return unsupported();
+            ThreadApi("CloseHandle",&thread);
+            return 1;
+        }
         const unsigned shell = FindModule("SHELL32.DLL");
         if (command == XpStart::Action::Search) {
             const unsigned find = ModuleProcedure(shell, nullptr, 90); // SHFindFiles

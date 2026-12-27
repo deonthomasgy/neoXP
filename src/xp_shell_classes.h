@@ -84,6 +84,7 @@ inline constexpr Class Installed[] = {
     {u"{ecd4fc4e-521c-11d0-b792-00a0c90312e1}", Browser}, // Shell Band Site Menu
     {u"{e13ef4e4-d2f2-11d0-9816-00c04fd91972}", Shell}, // Menu Site
     {u"{21EC2020-3AEA-1069-A2DD-08002B30309D}", Shell}, // Control Panel
+    {u"{2227A280-3AEA-1069-A2DE-08002B30309D}", Shell}, // Printers and Faxes
     Computer,
     Documents,
     Network,

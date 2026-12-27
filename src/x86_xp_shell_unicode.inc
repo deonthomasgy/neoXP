@@ -299,6 +299,7 @@
         unsigned startup[17] = {};
         if (!a[8] || !Read(a[8], startup, sizeof startup) || startup[0] != sizeof startup)
             return false;
+        const unsigned linkTitle = startup[3];
         for (unsigned *p : {a, a + 1, a + 7, startup + 1, startup + 2, startup + 3})
             if (!narrow(*p, false, ~0u, true)) { last_error = 1113; result = 0; return true; }
         if (!a[0]) return false;
@@ -311,6 +312,11 @@
             result = 0;
             last_error = 50; // ERROR_NOT_SUPPORTED
             return true;
+        }
+        if ((startup[11] & 0x800) && linkTitle) { // STARTF_TITLEISLINKNAME
+            const unsigned directory = scratch.Make(260);
+            const unsigned args[16] = {linkTitle,startup[3],a[0],directory};
+            if (directory && XpExplorerApi("XPLinkDirectory",args)) a[7] = directory;
         }
         a[8] = scratch.Make(sizeof startup);
         if (!a[8] || !Store(a[8], startup, sizeof startup)) return false;

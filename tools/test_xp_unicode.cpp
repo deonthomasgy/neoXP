@@ -99,6 +99,11 @@ struct Application {
         frame[14] = 3 | (8 << 16);
         return Store(args[0], frame, sizeof frame);
     }
+    unsigned XpExplorerApi(ApiName name, const unsigned *a) {
+        assert(API_IS(name,"XPLinkDirectory") && a[0] == 3000);
+        assert(!strcmp(ReadString(a[1]),"program.lnk"));
+        return Store(a[3],"C:\\Fixture",11);
+    }
     unsigned Api(const char *name, const unsigned *a) {
         if (!strcmp(name,"CreateFileA")) {
             assert(!strcmp(ReadString(a[0]),"program.lnk"));
@@ -132,10 +137,12 @@ struct Application {
                 assert(!strcmp(ReadString(a[0]), "C:\\WINDOWS\\explorer.exe"));
                 assert(!strcmp(ReadString(a[1]), "explorer.exe /idlist,:12:1,"));
             }
-            assert(a[5] == 0x4000010 && !a[6] && !strcmp(ReadString(a[7]), "C:\\"));
+            assert(a[5] == 0x4000010 && !a[6]);
             unsigned startup[17] = {};
             assert(Read(a[8], startup, sizeof startup) && startup[0] == 68);
-            assert(!startup[1] && !startup[2] && !strcmp(ReadString(startup[3]), "Explorer"));
+            const bool link = startup[11] & 0x800;
+            assert(!strcmp(ReadString(a[7]),link ? "C:\\Fixture" : "C:\\"));
+            assert(!startup[1] && !startup[2] && !strcmp(ReadString(startup[3]),link ? "program.lnk" : "Explorer"));
             return 1;
         }
         if (!strcmp(name, "GetMenuStringA")) {
@@ -430,6 +437,13 @@ int main()
     menu[0] = 4;
     assert(!app.XpUnicodeApi("SetWindowsHookExW",menu,result));
     assert(app.XpUnicodeApi("CreateProcessW",create,result) && result && !app.temporary);
+    startup[3] = 3000;
+    startup[11] = 0x800;
+    assert(app.Store(2300,startup,sizeof startup));
+    assert(app.XpUnicodeApi("CreateProcessW",create,result) && result && !app.temporary);
+    startup[3] = 2700;
+    startup[11] = 0;
+    assert(app.Store(2300,startup,sizeof startup));
     create[6] = 3000;
     assert(app.XpUnicodeApi("CreateProcessW",create,result) && !result && app.last_error == 50);
     create[6] = 0;
