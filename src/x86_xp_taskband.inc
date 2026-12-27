@@ -30,7 +30,7 @@
             if (code == -3 || code == -4) return 1;
             if (code != -114 || !read(a[3]+12,notify+3,4) || notify[3] == ~0u) return 0;
             unsigned item[16] = {4,notify[3]}; // LVIF_PARAM
-            const unsigned mem = Allocate(sizeof item);
+            const unsigned mem = Allocate(sizeof item + 520);
             if (!mem) return unsupported();
             const bool ok = Store(mem,item,sizeof item) && Send(notify[0],0x104b,0,mem) && // LVM_GETITEMW
                             Read(mem,item,sizeof item);
@@ -44,7 +44,12 @@
             const unsigned open = ModuleProcedure(shell,"ShellExecuteExW",0);
             const unsigned get[] = {a[0],folder,mem};
             bool shown = false;
-            if (folder && special && release && open && !Call(special,get,3)) {
+            if (ok && open && XpShell::DesktopFile(item[8],read)) {
+                const unsigned path = ModuleProcedure(shell,"SHGetPathFromIDListW",0);
+                const unsigned resolve[] = {item[8],mem+unsigned(sizeof item)};
+                const unsigned info[15] = {60,0x400,a[0],0,mem+unsigned(sizeof item),0,0,1};
+                shown = path && Call(path,resolve,2) && Store(mem,info,sizeof info) && Call(open,&mem,1);
+            } else if ((folder == 5 || folder == 17) && special && release && open && !Call(special,get,3)) {
                 const unsigned pidl = Read32(mem);
                 // SHELLEXECUTEINFOW, SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI
                 const unsigned info[15] = {60,0x40c,a[0],0,0,0,0,1,0,pidl};
@@ -96,9 +101,23 @@
         const auto place = startPlace(item[8]);
         const auto command = place.command;
         if (command == XpStart::Action::Folder) return 0; // Explorer's own namespace handler
+        if (command == XpStart::Action::ControlPanel) {
+            if (!XpRuntime::standalone) return 0;
+            // The /idlist shared block loses virtual children of Computer.
+            // Use the parsing name understood by the installed Explorer,
+            // as XP's control.exe does for its bare command.
+            const unsigned open = ModuleProcedure(FindModule("SHELL32.DLL"),"ShellExecuteA",0);
+            const unsigned file = String("C:\\WINDOWS\\explorer.exe");
+            const unsigned target = String("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\::{21EC2020-3AEA-1069-A2DD-08002B30309D}");
+            const unsigned args[] = {0,0,file,target,0,1};
+            const bool shown = open && file && target && Call(open,args,6)>32;
+            if (file) Free(file);
+            if (target) Free(target);
+            return shown ? 1 : unsupported();
+        }
         if (XpRuntime::standalone && place.icon && command != XpStart::Action::Run)
             return unsupported();
-        if (command == XpStart::Action::None) return 0;
+        if (command == XpStart::Action::None || command == XpStart::Action::Printers) return 0;
         const unsigned tray = User::FindWindow("Shell_TrayWnd", nullptr);
         if (!tray || User::WindowProcess(tray) != process_id) return 0;
         if (command == XpStart::Action::Run)

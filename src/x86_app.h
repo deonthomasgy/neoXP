@@ -819,6 +819,12 @@ private:
         XpFactory factories[32] = {};
         unsigned next_cookie = 1;
     } xp_explorer_objects;
+    // An IDataObject is a guest pointer. Only the originating apartment
+    // can reuse it. Other consumers read the rendered clipboard formats.
+    struct XpOleClipboard {
+        unsigned object = 0, thread = 0, sequence = 0;
+        bool setting = false;
+    } xp_ole_clipboard;
     bool NativeProcedure(const char *, const char *, unsigned, unsigned *, bool allow_missing);
     bool NativeModule(const char *) const;
     // Win98 module search over the mounted tree; src/x86_modules.cpp.
@@ -4781,6 +4787,8 @@ private:
     void FreeClipboard();
     void DetachClipboardThread();
     unsigned ClipboardApi(ApiName, const unsigned *);
+    unsigned SetXpClipboardData(const unsigned (*)[2], unsigned);
+    unsigned CopyXpClipboardData(unsigned, unsigned);
     void ClipboardAllocationFreed(unsigned);
     void DestroyClipboardWindow(unsigned);
     unsigned EditClipboard(unsigned, bool, char *, unsigned);

@@ -259,6 +259,69 @@ unsigned Application::ClipboardApi(ApiName name,const unsigned*a) {
     }
     return 0;
 }
+// Stage every TYMED_HGLOBAL in the session store before replacing the
+// previous clipboard. The caller owns all the source STGMEDIUMs, even
+// after success. Never pass a guest pointer to another application.
+unsigned Application::SetXpClipboardData(const unsigned (*formats)[2], unsigned count) {
+    if (!InitializeClipboard()) return 0x8007000e;
+    auto &e = *clipboard;
+    auto &s = e.Core();
+    if (s.open_task || s.notifying) return 0x800401d0; // CLIPBRD_E_CANT_OPEN
+    Word blocks[8]{};
+    if (count > 8) return 0x80070057;
+    unsigned status = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned format = formats[i][0];
+        if (!format || format > 0xffff || !MemoryFormat(format) || !formats[i][1]) {
+            status = 0x80040064;
+            break;
+        }
+        blocks[i] = e.To16(Word(format),formats[i][1],true);
+        if (!blocks[i]) { status = last_error == 8 ? 0x8007000e : 0x80040066; break; }
+    }
+    if (!status && !Win98Clipboard::Open(e,s,0)) status = 0x800401d0;
+    if (!status) {
+        if (!Win98Clipboard::Empty(e,s)) status = 0x800401d1;
+        else {
+            e.storage.host_owned = false;
+            // Memory formats only, with a preallocated table larger than
+            // the complete set of supported formats.
+            for (unsigned i = 0; i < count; ++i) {
+                if (!Win98Clipboard::Set(e,s,Word(formats[i][0]),blocks[i],1)) {
+                    status = 0x800401d2;
+                    break;
+                }
+                blocks[i] = 0;
+            }
+        }
+        if (!Win98Clipboard::Close(e,s)) status = 0x800401d4;
+        if (!status) PublishClipboard();
+    }
+    for (Word block : blocks) if (block) e.GlobalFree(block);
+    return status;
+}
+
+// Each successful GetData returns an independent movable allocation.
+// Clipboard-owned blocks never escape or become ReleaseStgMedium targets.
+unsigned Application::CopyXpClipboardData(unsigned format, unsigned sequence) {
+    if (!clipboard || !format || format > 0xffff || !MemoryFormat(format)) return 0;
+    auto &e = *clipboard;
+    auto &s = e.Core();
+    if (s.sequence != sequence || s.open_task || s.notifying || !Win98Clipboard::Open(e,s,0)) return 0;
+    RenderHostClipboard(format);
+    unsigned copy = 0;
+    if (const auto *data = e.Data(Win98Clipboard::Get(e,s,Word(format),0))) {
+        const unsigned alloc[] = {0x42,data->size}; // GMEM_MOVEABLE | GMEM_ZEROINIT
+        copy = LocalMemoryApi("GlobalAlloc",alloc);
+        const unsigned ptr = copy ? LocalMemoryApi("GlobalLock",&copy) : 0;
+        const bool ok = ptr && s.sequence == sequence && Store(ptr,data->bytes,data->size);
+        if (ptr) LocalMemoryApi("GlobalUnlock",&copy);
+        if (!ok && copy) { LocalMemoryApi("GlobalFree",&copy); copy = 0; }
+    }
+    Win98Clipboard::Close(e,s);
+    return copy;
+}
+
 unsigned Application::EditClipboard(unsigned hwnd,bool write,char*text,unsigned length) {
     if(!clipboard)return 0;
     auto&e=*clipboard;auto&s=e.Core();

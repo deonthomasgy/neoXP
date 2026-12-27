@@ -154,6 +154,39 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         return Read(a[1], fields, sizeof fields) && Store(dest, fields, sizeof fields) &&
                widen(dest + 44, a[1] + 44, 260) && widen(dest + 564, a[1] + 304, 14);
     }
+    API_CASE("GetFileAttributesExW")
+    API_CASE("SetFileAttributesW")
+    API_CASE("CreateDirectoryExW") {
+        if (!narrow(a[0],false,~0u,true) ||
+            (API_IS(name,"CreateDirectoryExW") && !narrow(a[1],false,~0u,true))) {
+            result = 0;
+            last_error = 1113;
+            return true;
+        }
+        ansi = API_IS(name,"GetFileAttributesExW") ? "GetFileAttributesExA" :
+               API_IS(name,"SetFileAttributesW") ? "SetFileAttributesA" : "CreateDirectoryExA";
+        break;
+    }
+    API_CASE("CreateDirectoryW")
+    API_CASE("RemoveDirectoryW")
+    API_CASE("MoveFileW") {
+        // Desktop New Folder and in-place rename use the same mounted
+        // store as Explorer. Reject a lossy name on either side of a move.
+        const bool move = API_IS(name,"MoveFileW");
+        if (!a[0] || (move && !a[1])) {
+            result = 0;
+            last_error = 87;
+            return true;
+        }
+        if (!narrow(a[0],false,~0u,true) || (move && !narrow(a[1],false,~0u,true))) {
+            result = 0;
+            last_error = 1113;
+            return true;
+        }
+        ansi = move ? "MoveFileA" :
+               API_IS(name,"CreateDirectoryW") ? "CreateDirectoryA" : "RemoveDirectoryA";
+        break;
+    }
     API_CASE("CreateFileW")
     API_CASE("GetFileAttributesW")
     API_CASE("DeleteFileW")
@@ -254,6 +287,10 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
             }
             return true;
         }
+        // ShellExecute supplies a va_list even for messages without any
+        // inserts. The XP messages for these three errors are literal.
+        if (XpRuntime::standalone && (a[0] & ~255u) == 0x1000 &&
+            (a[2] == 2 || a[2] == 3 || a[2] == 50)) a[6] = 0;
         // System error text with no caller-supplied string arguments.
         if ((a[0] & ~255u) != 0x1200 && ((a[0] & ~255u) != 0x1000 || a[6])) return false;
         return textOut("FormatMessageA", 4, 5);

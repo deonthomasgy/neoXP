@@ -57,5 +57,8 @@ Run the following commands from the repository root on the Mac with a built app 
 | Section | Verified behavior | Regression command |
 | --- | --- | --- |
 | 1 | XP SHELL32 can query a nonempty clipboard without calling a missing OLE function. About returns focus to My Computer. Closing the folder, dismissing the desktop menu with Escape and reopening it for Display Properties leave one responsive desktop. | `build/analysis-venv/bin/python tools/test_neoxp_desktop_commands.py` |
+| 2 | The XP travel log can save and reopen a folder location using an in-memory stream. My Computer and the local disk open in the same cabinet. | `build/analysis-venv/bin/python tools/test_neoxp_standalone.py` |
+| 3 | The Control Panel and text-file verbs can launch supported programs from XP's installed associations. The registry bridge rejects an executable path outside the installed Notepad location. | `PYTHONPATH=tools python3 -m unittest tools/test_neoxp.py` |
+| 4 | Desktop Copy and Cut followed by Paste in My Documents transfer the original bytes on a private pasteboard. Local file tests cover canceled copies, read-only targets, collisions and replacement. | `build/analysis-venv/bin/python tools/test_neoxp_transfer.py` and `PYTHONPATH=tools python3 -m unittest tools/test_neoxp.py` |
 
 Record verified behavior, remaining failures and focused test commands here as changes land. Keep desktop integration issues distinct from applications or drivers that need additional NT services. A shell command that depends on missing OS facilities stays open until its behavior is implemented and verified. The native host does not boot an NT kernel.

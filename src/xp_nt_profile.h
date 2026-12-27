@@ -36,7 +36,7 @@ struct Profile {
         char text[260];
         unsigned type;
     };
-    ShellEntry shell[74] = {};
+    ShellEntry shell[160] = {};
     unsigned shell_count = 0;
     Entry values[32] = {};
     unsigned count = 0;

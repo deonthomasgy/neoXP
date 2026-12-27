@@ -122,7 +122,7 @@ def exercise(root, host):
         autumn = drive / 'WINDOWS/Web/Wallpaper/Autumn.jpg'
         log = run('2.8:rclick=34,257', '3.6:click=78,370', '4.3:wait=#32770|System Properties',
                   '5:tops=2', '5.5:click=174,45@#32770|System Properties', '6.5:tops=2', '7:key=1b',
-                  '8:rclick=420,200', '8.8:click=476,211', '9.8:wait=#32770|Display Properties',
+                  '8:rclick=420,200', '8.6:key=26', '8.8:key=0d', '9.8:wait=#32770|Display Properties',
                   '10.8:tops=2', '11:click=93,45@#32770|Display Properties', '12.4:tops=2',
                   '13.5:click=72,310@#32770|Display Properties', '16:button=OK',
                   '17:move=57,14', f'19:shot={changed}', '20:menu=quit')

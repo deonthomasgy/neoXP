@@ -126,6 +126,8 @@ struct Application {
         if (!strcmp(name, "CreateProcessA")) {
             if (!strcmp(ReadString(a[0]),"C:\\WINDOWS\\system32\\rundll32.exe"))
                 assert(!strcmp(ReadString(a[1]),"rundll32 shell32.dll,Control_RunDLL sysdm.cpl"));
+            else if (!strcmp(ReadString(a[0]),"C:\\WINDOWS\\system32\\control.exe"))
+                assert(!strcmp(ReadString(a[1]),"control sysdm.cpl"));
             else {
                 assert(!strcmp(ReadString(a[0]), "C:\\WINDOWS\\explorer.exe"));
                 assert(!strcmp(ReadString(a[1]), "explorer.exe /idlist,:12:1,"));
@@ -135,6 +137,13 @@ struct Application {
             assert(Read(a[8], startup, sizeof startup) && startup[0] == 68);
             assert(!startup[1] && !startup[2] && !strcmp(ReadString(startup[3]), "Explorer"));
             return 1;
+        }
+        if (!strcmp(name, "GetMenuStringA")) {
+            assert(a[0] == 1 && a[1] == 0 && a[4] == 0x400);
+            if (!a[3]) return 5;
+            const unsigned n = a[3] > 5 ? 5 : a[3]-1;
+            assert(Store(a[2], "&Open", n) && Store(a[2]+n, "", 1));
+            return n;
         }
         if (!strcmp(name, "InsertMenuA")) {
             assert(a[0] == 1 && a[1] == 0 && a[2] == 0x400 && a[3] == 7);
@@ -195,6 +204,15 @@ struct Application {
         }
         if (!strcmp(name, "RegSetValueExA")) {
             assert(a[3] == 7 && a[5] == 5 && !memcmp(memory + a[4], "A\0B\0", 5));
+            return 0;
+        }
+        if (!strcmp(name,"RegQueryValueA")) {
+            assert(!strcmp(ReadString(a[1]),"New"));
+            unsigned bytes = 0;
+            assert(Read(a[3],&bytes,4));
+            if (a[2]) assert(bytes == 4 && Store(a[2],"XP!",4));
+            bytes = 4;
+            assert(Store(a[3],&bytes,4));
             return 0;
         }
         if (!strcmp(name, "RegQueryValueExA")) {
@@ -349,6 +367,18 @@ int main()
     assert(app.XpUnicodeApi("RegQueryValueExW", query, result) && !result);
     assert(app.Read(660, &bytes, 4) && bytes == 4 && !memcmp(app.memory + 640, "A\0B\0", 4));
 
+    unsigned legacy[16] = {1, 680, 0, 660};
+    assert(app.Store(680,u"New",8));
+    assert(app.XpUnicodeApi("RegQueryValueW",legacy,result) && !result);
+    assert(app.Read(660,&bytes,4) && bytes == 8);
+    legacy[2] = 672;
+    bytes = 7;
+    assert(app.Store(660,&bytes,4));
+    assert(app.XpUnicodeApi("RegQueryValueW",legacy,result) && result == 234);
+    assert(app.Read(660,&bytes,4) && bytes == 8 && !app.memory[672]);
+    assert(app.XpUnicodeApi("RegQueryValueW",legacy,result) && !result);
+    assert(!memcmp(app.memory+672,u"XP!",8) && !app.temporary);
+
     unsigned dialog[16] = {700}, ofn[22] = {88};
     ofn[3] = 800;
     ofn[7] = 900;
@@ -407,8 +437,12 @@ int main()
     constexpr char16_t panel[] = u"rundll32 shell32.dll,Control_RunDLL sysdm.cpl";
     assert(app.Store(2000,launcher,sizeof launcher) && app.Store(2100,panel,sizeof panel));
     assert(app.XpUnicodeApi("CreateProcessW",create,result) && result && !app.temporary);
+    constexpr char16_t control[] = u"C:\\WINDOWS\\system32\\control.exe";
+    constexpr char16_t parameters[] = u"control sysdm.cpl";
+    assert(app.Store(2000,control,sizeof control) && app.Store(2100,parameters,sizeof parameters));
+    assert(app.XpUnicodeApi("CreateProcessW",create,result) && result && !app.temporary);
     assert(app.Store(2000,u"C:\\Other.exe",26));
-    assert(!app.XpUnicodeApi("CreateProcessW",create,result) && !app.temporary);
+    assert(app.XpUnicodeApi("CreateProcessW",create,result) && !result && app.last_error == 50 && !app.temporary);
     unsigned extract[16] = {2000,0,2250,0,1};
     assert(app.Store(2000,u"icons.dll",20));
     assert(app.XpUnicodeApi("PrivateExtractIconExW",extract,result) && result == 1);
@@ -419,6 +453,15 @@ int main()
     const unsigned insertVerb[16] = {1,0,0x400,7,3100};
     assert(app.Store(3100,u"&Open",12));
     assert(app.XpUnicodeApi("InsertMenuW",insertVerb,result) && result && !app.temporary);
+    unsigned readVerb[16] = {1,0,0,0,0x400};
+    assert(app.XpUnicodeApi("GetMenuStringW",readVerb,result) && result == 5);
+    readVerb[2] = 3100;
+    readVerb[3] = 4;
+    assert(app.XpUnicodeApi("GetMenuStringW",readVerb,result) && result == 3);
+    assert(!memcmp(app.memory+3100,u"&Op",8) && app.memory[3108] == 'n' && !app.temporary);
+    readVerb[3] = 6;
+    assert(app.XpUnicodeApi("GetMenuStringW",readVerb,result) && result == 5);
+    assert(!memcmp(app.memory+3100,u"&Open",12) && !app.temporary);
     unsigned cwd[16] = {};
     assert(app.XpUnicodeApi("GetCurrentDirectoryW",cwd,result) && result == 4);
     cwd[0] = 4; cwd[1] = 3350;

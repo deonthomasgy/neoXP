@@ -56,5 +56,10 @@ int main()
     }
     assert(XpShell::Parse(u"{645ff040-5081-101b-9f08-00aa002f954e}", id));
     std::memcpy(pidl+1,id,sizeof id);
-    assert(!XpShell::DesktopFolder(100,read)); // Recycle Bin has no standalone provider yet.
+    assert(XpShell::DesktopFolder(100,read) == 10);
+    assert(XpShell::Parse(u"{208d2c60-3aea-1069-a2d7-08002b30309d}", id));
+    std::memcpy(pidl+1,id,sizeof id);
+    assert(XpShell::DesktopFolder(100,read) == 18);
+    pidl[5] |= 1; // A child of a root item is not the desktop icon.
+    assert(!XpShell::DesktopFolder(100,read));
 }

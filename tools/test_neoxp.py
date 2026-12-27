@@ -216,6 +216,21 @@ int main(int argc, char **argv) {
                         '-o', str(test)], check=True)
         subprocess.run([test], check=True)
 
+    def test_xp_ole_clipboard(self):
+        test = self.work / 'test_xp_clipboard'
+        subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        '-I', str(TOOLS.parent / 'src'), str(TOOLS / 'test_xp_clipboard.cpp'),
+                        '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
+    def test_xp_file_transfer(self):
+        test = self.work / 'test_xp_file_transfer'
+        src = TOOLS.parent / 'src'
+        subprocess.run(['c++', '-std=c++17', '-I', str(src),
+                        str(TOOLS / 'test_xp_file_transfer.cpp'), str(src / 'files.cpp'),
+                        str(src / 'system_tree.cpp'), str(src / 'volume.cpp'), '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
     def test_native_unicode(self):
         test = self.work / 'test_xp_unicode'
         subprocess.run(['c++', '-std=c++17', '-I', str(TOOLS.parent / 'src'),

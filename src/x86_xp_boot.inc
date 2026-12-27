@@ -3,6 +3,7 @@
 // The guest still needs a process-local COM service and user environment.
 // This file is included in XpExplorerApi and entered only through the
 // XP-only import table in x86_xp_boot_imports.inc.
+#include "x86_xp_stream.inc"
     API_CASE("SaferGetPolicyInformation") {
         // No NT software restriction policy service is mounted. Report
         // an unsupported query without supplying a guest policy value.
@@ -76,6 +77,7 @@
 #include "x86_xp_image.inc"
     API_CASE("CoRegisterClassObject")
     API_CASE("CoRevokeClassObject")
+    API_CASE("CoGetClassObject")
     API_CASE("XPCreateLocalClass") {
         auto &classes = xp_explorer_objects.factories;
         auto &next = xp_explorer_objects.next_cookie;
@@ -108,16 +110,24 @@
             }
             return 0x8007000e;
         }
+        const bool getClass = API_IS(name,"CoGetClassObject");
+        const unsigned context = getClass ? a[1] : a[2];
+        if (getClass && (!virtual_memory.Access(a[3],16,false) || a[2])) return 0x80070057;
         for (auto &f : classes) {
-            if (!f.cookie || !(f.context&a[2]) || memcmp(f.id,id,sizeof id)) continue;
+            if (!f.cookie || !(f.context&context) || memcmp(f.id,id,sizeof id)) continue;
+            if (getClass) {
+                const unsigned query = method(f.object,0);
+                const unsigned args[] = {f.object,a[3],a[4]};
+                return query ? Call(query,args,3) : 0x80004002;
+            }
             const unsigned create = method(f.object,3);
             if (!create) return 0x80004002;
             const unsigned args[16] = {f.object,a[1],a[3],a[4]};
             return Call(create,args,4);
         }
         bool thumbnail = false;
-        const auto *path = (a[2] & 1) ? XpShell::Server(id) : nullptr;
-        if (!path && (a[2] & 1) && XpDisplay::available && FindModule(XpDisplay::panel) != Missing) {
+        const auto *path = (context & 1) ? XpShell::Server(id) : nullptr;
+        if (!path && (context & 1) && XpDisplay::available && FindModule(XpDisplay::panel) != Missing) {
             char16_t cls[39] = {};
             XpShell::Format(id,cls);
             constexpr char16_t servers[][39] = {
@@ -156,6 +166,13 @@
             if (module == Missing && Api("LoadLibraryA",load)) module = FindModule(path);
             const auto get = ModuleProcedure(module,"DllGetClassObject",0);
             if (!get) { Free(mem); return 0x80040154; }
+            if (getClass) {
+                // SHLWAPI requests the factory itself before constructing a
+                // context menu. DllGetClassObject returns an owned reference.
+                const unsigned args[] = {a[0],a[3],a[4]};
+                Free(mem);
+                return Call(get,args,3);
+            }
             const unsigned factoryID[] = {1,0,0xc0,0x46000000};
             Store(mem,factoryID,16);
             Write32(mem+16,0);
@@ -179,7 +196,7 @@
         // for images that never arrive. Let the owning XP cabinet select
         // its built-in Icons view once the current shell callback unwinds.
         constexpr XpShell::Class cache(u"{3f4eef80-bfe8-11d0-a3a5-00c04fd706ec}",XpShell::Browser);
-        if (!memcmp(id,cache.id,sizeof id)) {
+        if (!getClass && !memcmp(id,cache.id,sizeof id)) {
             unsigned frame = 0;
             while ((frame = User::FindWindowEx(0,frame,"CabinetWClass",nullptr))) {
                 if (User::WindowThread(frame) != ThreadId() || User::WindowProcess(frame) != process_id) continue;
@@ -236,17 +253,7 @@
         return Api("HeapAlloc",op);
     }
 #include "x86_xp_bind.inc"
-    API_CASE("OleGetClipboard")
-        if (!a[0] || !virtual_memory.Access(a[0],4,true)) return 0x80070057;
-        Write32(a[0],0);
-        return 0x800401d0; // CLIPBRD_E_CANT_OPEN
-    API_CASE("OleIsCurrentClipboard")
-        return 1; // S_FALSE, no guest IDataObject owns the clipboard
-    API_CASE("OleSetClipboard")
-    API_CASE("OleFlushClipboard")
-        // No OLE broker. Plain Win32 clipboard operations are independent
-        // and must not be cleared by a failed OLE data transfer.
-        return 0x800401d0;
+#include "x86_xp_clipboard.inc"
     API_CASE("RegisterDragDrop")
         // No OLE data transfer service in this standalone host.
         return User::IsWindow(a[0]) ? 0x80004001 : 0x80040102;

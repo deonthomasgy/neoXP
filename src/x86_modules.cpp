@@ -805,7 +805,11 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
         *address = app.XpNtImport(dll,name,ordinal);
         if (*address) return true;
     }
-    if (xp_compatibility && !app.Arm64Process() && XpCompat::Launcher(app.modules[0].path) &&
+    // Explorer loads System briefly to enumerate its Control Panel item.
+    // Resolve the same XP imports as in the RunDLL32 applet host.
+    if (xp_compatibility && !app.Arm64Process() &&
+        (XpCompat::Launcher(app.modules[0].path) ||
+         (xp_shell && Same(app.modules[0].path,"C:\\WINDOWS\\explorer.exe"))) &&
         (Same(importer, "C:\\WINDOWS\\system32\\sysdm.cpl") ||
          (Same(importer, "C:\\WINDOWS\\system32\\netid.dll") &&
           app.FindModule("C:\\WINDOWS\\system32\\sysdm.cpl") != Missing)))

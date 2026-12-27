@@ -27,7 +27,9 @@ int main()
         write(descriptor, pair.folder);
         const auto place = resolve();
         const bool opens = pair.folder == 5 || pair.folder == 13 || pair.folder == 17 || pair.folder == 39;
-        assert(place.icon == pair.icon && place.command == (opens ? Action::Folder : Action::None));
+        const auto action = pair.folder == 3 ? Action::ControlPanel :
+                            pair.folder == 4 ? Action::Printers : opens ? Action::Folder : Action::None;
+        assert(place.icon == pair.icon && place.command == action);
         if (pair.folder == 17) assert(!place.module);
         else if (pair.folder == 5 || pair.folder == 39) assert(strstr(place.module, "mydocs.dll"));
         else assert(strstr(place.module, "shell32.dll"));

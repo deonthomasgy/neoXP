@@ -58,7 +58,7 @@ def after_about(host, machine):
         '6.3:tops=1', '6.7:button=OK', '7.4:tops=1', '7.8:close=My Computer',
         '8.5:tops=1', f'8.8:pbtext={sample}', '9.5:rclick=420,200', '10.2:tops=1',
         '10.6:key=1b', '11.2:tops=1', '11.6:rclick=420,200', '12.3:tops=1',
-        '12.8:click=476,211', '13.5:wait=#32770|Display Properties', '14.6:tops=1',
+        '12.6:key=26', '12.8:key=0d', '13.5:wait=#32770|Display Properties', '14.6:tops=1',
         '15:key=1b', '16:tops=1', '16.5:menu=quit')
     for name in ('CountClipboardFormats', 'CoEnableCallCancellation', 'OleGetClipboard',
                  'CoDisableCallCancellation'):

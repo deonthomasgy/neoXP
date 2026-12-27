@@ -56,6 +56,8 @@ inline constexpr char Web[] = "C:\\WINDOWS\\system32\\shdocvw.dll";
 
 inline constexpr Class Computer(u"{20d04fe0-3aea-1069-a2d8-08002b30309d}", Shell);
 inline constexpr Class Documents(u"{450d8fba-ad25-11d0-98a8-0800361b1103}", Shell);
+inline constexpr Class Network(u"{208d2c60-3aea-1069-a2d7-08002b30309d}", Shell);
+inline constexpr Class RecycleBin(u"{645ff040-5081-101b-9f08-00aa002f954e}", Shell);
 
 // Address only the local, in-process providers needed by XP Explorer.
 // Unsupported classes remain unregistered on the standalone desktop.
@@ -75,9 +77,13 @@ inline constexpr Class Installed[] = {
     {u"{ecd4fc4f-521c-11d0-b792-00a0c90312e1}", Shell}, // Menu Desk Bar
     {u"{ecd4fc4e-521c-11d0-b792-00a0c90312e1}", Browser}, // Shell Band Site Menu
     {u"{e13ef4e4-d2f2-11d0-9816-00c04fd91972}", Shell}, // Menu Site
+    {u"{21EC2020-3AEA-1069-A2DD-08002B30309D}", Shell}, // Control Panel
     Computer,
     Documents,
-    {u"{645ff040-5081-101b-9f08-00aa002f954e}", Shell}, // Recycle Bin
+    Network,
+    RecycleBin,
+    {u"{d969a300-e7ff-11d0-a93b-00a0c90f2719}", Shell}, // New menu
+    {u"{4a7ded0a-ad25-11d0-98a8-0800361b1103}", "C:\\WINDOWS\\system32\\mydocs.dll"},
     {u"{01e04581-4eee-11d0-bfe9-00aa005b4383}", Browser}, // Address Bar
 };
 
@@ -103,6 +109,24 @@ unsigned DesktopFolder(unsigned pidl, Reader read)
         for (unsigned i = 0; i < 4; ++i) if (item[i+1] != cls.id[i]) return false;
         return true;
     };
-    return is(Computer) ? 17 : is(Documents) ? 5 : 0; // CSIDL_DRIVES, CSIDL_PERSONAL
+    if (is(Computer)) return 17; // CSIDL_DRIVES
+    if (is(Documents)) return 5; // CSIDL_PERSONAL
+    if (is(Network)) return 18; // CSIDL_NETWORK
+    if (is(RecycleBin)) return 10; // CSIDL_BITBUCKET
+    return 0;
+}
+
+// A file-system item on the desktop is a single relative PIDL. Keep
+// directory, ordinary file and Unicode-name flags intact for SHELL32.
+template<class Reader>
+bool DesktopFile(unsigned pidl, Reader read)
+{
+    unsigned header = 0;
+    unsigned short next = 0;
+    if (!pidl || !read(pidl,&header,4)) return false;
+    const unsigned size = header & 0xffff, type = (header >> 16) & 0x7f;
+    return size >= 16 && size <= 4096 && (type & 0x70) == 0x30 &&
+           ((type & 3) == 1 || (type & 3) == 2) && pidl <= ~0u - size - 1 &&
+           read(pidl+size,&next,2) && !next;
 }
 }

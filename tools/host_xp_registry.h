@@ -230,7 +230,7 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging
         unsigned type = 1;
         View value = hive.value(key,name,type);
         if (!value.n) value = hive.value(key,name,type=2);
-        if (!value.n && !std::strcmp(name,"Attributes")) {
+        if (!value.n && (!std::strcmp(name,"Attributes") || !std::strcmp(name,"CallForAttributes"))) {
             value = hive.value(key,name,type=4);
             if (!value.n) value = hive.value(key,name,type=3);
         }
@@ -295,6 +295,26 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging
     field(hive.child(hive.child(hive.child(panels,"shell"),"cplopen"),"command"),
           "Software\\Classes\\cplfile\\shell\\cplopen\\command","",
           "rundll32.exe shell32.dll,Control_RunDLL \"%1\",%*");
+    // Let ShellExecute substitute the document path using the installed
+    // verb. Accept only XP's local Notepad associations after expansion.
+    struct TextFile { const char *ext, *type; };
+    for (const auto &doc : {TextFile{".txt","txtfile"}, {".log","txtfile"},
+                            {".ini","inifile"}, {".inf","inffile"}}) {
+        char path[96];
+        std::snprintf(path,sizeof path,"Software\\Classes\\%s",doc.ext);
+        field(hive.child(classes,doc.ext),path,"",doc.type);
+    }
+    for (const char *name : {"txtfile","inifile","inffile"}) {
+        const auto type = hive.child(classes,name);
+        char path[96];
+        std::snprintf(path,sizeof path,"Software\\Classes\\%s",name);
+        field(type,path,"");
+        std::snprintf(path,sizeof path,"Software\\Classes\\%s\\DefaultIcon",name);
+        field(hive.child(type,"DefaultIcon"),path,"");
+        std::snprintf(path,sizeof path,"Software\\Classes\\%s\\shell\\open\\command",name);
+        field(hive.child(hive.child(hive.child(type,"shell"),"open"),"command"),path,"",
+              "C:\\WINDOWS\\system32\\notepad.exe %1");
+    }
     if (imaging)
         field(version,"Software\\Microsoft\\Windows\\CurrentVersion","WallPaperDir","C:\\WINDOWS\\Web\\Wallpaper");
     auto paths = hive.child(version,"App Paths");
@@ -309,6 +329,20 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging
           "C:\\WINDOWS\\Explorer.exe /idlist,%I,%L");
     field(hive.child(hive.child(verbs,"explore"),"command"),"Software\\Classes\\Folder\\shell\\explore\\command","",
           "C:\\WINDOWS\\Explorer.exe /e,/idlist,%I,%L");
+    // Without the Folder verb flags SHELL32 launches explorer.exe instead
+    // of passing the target PIDL to the active browser's IShellBrowser.
+    for (const char *verb : {"open","explore"}) {
+        const View key = hive.child(verbs,verb);
+        for (const char *name : {"BrowserFlags","ExplorerFlags"}) {
+            const View value = hive.value(key,name,4);
+            if (value.n != 4 || profile.shell_count >= sizeof profile.shell / sizeof(Entry)) continue;
+            auto &entry = profile.shell[profile.shell_count++];
+            std::snprintf(entry.path,sizeof entry.path,"Software\\Classes\\Folder\\shell\\%s",verb);
+            entry.name = name;
+            entry.type = 4;
+            std::memcpy(entry.text,value.p,4);
+        }
+    }
     const auto links = hive.child(classes,"lnkfile");
     field(hive.child(classes,".lnk"),"Software\\Classes\\.lnk","");
     for (const char *name : {"","NeverShowExt","IsShortcut"})
@@ -318,6 +352,28 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging
           "Software\\Classes\\lnkfile\\shellex\\IconHandler","");
     const auto space = hive.child(hive.child(explorer,"Desktop"),"NameSpace");
     const auto ids = hive.child(classes,"CLSID");
+    // XP's own SHELL32 builds the New submenu and Recycle Bin commands.
+    // Project only specific registrations present in this XP installation.
+    const auto directory = hive.child(classes,"Directory");
+    const auto background = hive.child(hive.child(directory,"Background"),"shellex");
+    field(hive.child(hive.child(background,"ContextMenuHandlers"),"New"),
+          "Software\\Classes\\Directory\\Background\\shellex\\ContextMenuHandlers\\New","",
+          "{D969A300-E7FF-11D0-A93B-00A0C90F2719}");
+    auto handler = [&](const char *clsid, const char *group, const char *id) {
+        const auto key = hive.child(hive.child(ids,clsid),"shellex");
+        if (!hive.child(hive.child(key,group),id).n ||
+            profile.shell_count == sizeof profile.shell / sizeof(Entry)) return;
+        Entry &entry = profile.shell[profile.shell_count];
+        entry = {};
+        const int n = std::snprintf(entry.path,sizeof entry.path,
+            "Software\\Classes\\CLSID\\%s\\shellex\\%s\\%s",clsid,group,id);
+        if (n > 0 && unsigned(n) < sizeof entry.path) ++profile.shell_count;
+    };
+    constexpr char bin[] = "{645FF040-5081-101B-9F08-00AA002F954E}";
+    handler(bin,"ContextMenuHandlers",bin);
+    handler(bin,"PropertySheetHandlers",bin);
+    handler("{450D8FBA-AD25-11D0-98A8-0800361B1103}","PropertySheetHandlers",
+            "{4a7ded0a-ad25-11d0-98a8-0800361b1103}");
     // These two marker keys let XP's own Shell Link provide the default
     // verb for a shortcut. Never import arbitrary extension handlers.
     constexpr char link[] = "{00021401-0000-0000-C000-000000000046}";
@@ -356,7 +412,8 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging
         std::snprintf(path,sizeof path,"Software\\Classes\\CLSID\\%s\\DefaultIcon",id);
         for (const char *name : {"","empty","full"}) field(icon,path,name);
         std::snprintf(path,sizeof path,"Software\\Classes\\CLSID\\%s\\ShellFolder",id);
-        field(hive.child(cls,"ShellFolder"),path,"Attributes");
+        for (const char *name : {"Attributes","CallForAttributes","WantsForParsing"})
+            field(hive.child(cls,"ShellFolder"),path,name);
     }
 }
 

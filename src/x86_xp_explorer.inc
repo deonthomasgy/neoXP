@@ -5,6 +5,7 @@
 #include "xp_luna_shell.h"
 #include "xp_luna_panel.h"
 #include "xp_start.h"
+#include "xp_file_transfer.h"
 namespace X86
 {
 unsigned Application::XpExplorerImport(const char *dll, const char *name, unsigned ordinal)
@@ -16,7 +17,9 @@ unsigned Application::XpExplorerImport(const char *dll, const char *name, unsign
     if (XpRuntime::standalone) {
         // XP's own helper attaches the frame's lifetime to its shell
         // thread. The 9x compatibility provider has no corresponding export.
-        if (Same(dll,"SHLWAPI.DLL") && name && !strcmp(name,"SHCreateThreadRef")) return 0;
+        if (Same(dll,"SHLWAPI.DLL") && (name ? !strcmp(name,"SHCreateThreadRef") :
+                ordinal == 478 || ordinal == 479 || ordinal == 509 || ordinal == 512 || ordinal == 513))
+            return 0;
         static constexpr Entry standalone[] = {
 #include "x86_xp_boot_imports.inc"
         };
@@ -113,7 +116,9 @@ unsigned Application::XpExplorerApi(ApiName name, const unsigned *a)
     };
     switch (name.id) {
 #include "x86_xp_boot.inc"
+#include "x86_xp_transfer.inc"
 #include "x86_xp_taskband.inc"
+#include "x86_xp_variant.inc"
 #include "x86_xp_start_panel.inc"
 #include "x86_xp_start_objects.inc"
     API_CASE("CreateEventW") {
@@ -185,12 +190,30 @@ unsigned Application::XpExplorerApi(ApiName name, const unsigned *a)
         Free(path);
         return err ? 0x80070000u | err : 0;
     }
+    API_CASE("ApphelpCheckExe") {
+        // SHELL32 asks the compatibility provider before loading each CPL
+        // into Explorer. Only permit the applets supported by this profile.
+        char path[260]{};
+        for (unsigned i=0; i<sizeof path; ++i) {
+            char16_t c = 0;
+            if (!a[0] || a[0] > ~0u - 2*i - 1 || !virtual_memory.Access(a[0]+2*i,2,false) ||
+                !Read(a[0]+2*i,&c,2) || c>127) return 0;
+            if (!c) {
+                unsigned node = 0;
+                const bool known = !strcasecmp(path,"C:\\WINDOWS\\system32\\sysdm.cpl") ||
+                    (XpDisplay::available && !strcasecmp(path,XpDisplay::panel));
+                return known && !files.store.Lookup(path,node) && !(files.store.Get(node)->attributes & 16);
+            }
+            path[i] = char(c);
+        }
+        return 0;
+    }
     API_CASE("DelayLoadFailureHook") {
         if (!a[0] || a[1] <= 65535) return 0;
         const char *library = ReadString(a[0]);
         if (XpRuntime::standalone && (Same(library,"OLE32.DLL") || Same(library,"MPR.DLL") ||
             Same(library,"NETAPI32.DLL") || Same(library,"UXTHEME.DLL") ||
-            Same(library,"SETUPAPI.DLL") ||
+            Same(library,"SETUPAPI.DLL") || Same(library,"APPHELP.DLL") || Same(library,"OLEAUT32.DLL") ||
             Same(library,"SHDOCVW.DLL") || Same(library,"BROWSEUI.DLL"))) {
             char target[64]; snprintf(target,sizeof target,"%s",library);
             return XpExplorerImport(target,ReadString(a[1]),0);

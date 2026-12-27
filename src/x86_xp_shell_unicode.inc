@@ -220,6 +220,16 @@
         if (result && !widen(dest, a[0], capacity)) result = 0;
         return true;
     }
+    API_CASE("GetMenuStringW") {
+        // XP SHELL32 locates its temporary menu insertion point by caption.
+        // A null buffer or zero capacity asks for the length only.
+        if (!a[2] || !a[3]) {
+            a[3] = 0;
+            result = Api("GetMenuStringA",a);
+            return true;
+        }
+        return textOut("GetMenuStringA",2,3);
+    }
     API_CASE("InsertMenuItemW")
     API_CASE("SetMenuItemInfoW") {
         // MENUITEMINFOW differs only in the encoding of dwTypeData.
@@ -294,8 +304,14 @@
         if (!a[0]) return false;
         const char *exe = ReadString(a[0]);
         if (strcasecmp(exe,"C:\\WINDOWS\\explorer.exe") && strcasecmp(exe,XpCompat::Rundll) &&
-            !XpCompat::DesktopProgram(exe))
-            return false;
+            strcasecmp(exe,XpCompat::Control) && !XpCompat::DesktopProgram(exe)) {
+            // An installed executable may require unavailable NT services.
+            // Return an ordinary failure to XP's ShellExecute so it keeps
+            // its error dialog, focus and Run retry path.
+            result = 0;
+            last_error = 50; // ERROR_NOT_SUPPORTED
+            return true;
+        }
         a[8] = scratch.Make(sizeof startup);
         if (!a[8] || !Store(a[8], startup, sizeof startup)) return false;
         a[5] &= ~0x400u;

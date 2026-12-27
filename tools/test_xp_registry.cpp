@@ -124,6 +124,10 @@ void software() {
         f.key("lnkfile",{f.key("shellex",{menu})}),
         f.key(".exe",{},{f.string("","exefile")}),
         association("exefile","open","\"%1\" %*"),
+        f.key(".txt",{},{f.string("","txtfile")}),
+        f.key(".ini",{},{f.string("","malformed")}),
+        association("txtfile","open","%SystemRoot%\\system32\\NOTEPAD.EXE %1"),
+        association("inifile","open","C:\\Temp\\NOTEPAD.EXE %1"),
         association("cplfile","cplopen","different.exe"),
         association("Folder","open","%SystemRoot%\\Explorer.exe /idlist,%I,%L"),
     });
@@ -148,6 +152,11 @@ void software() {
     const char *open = shell("Software\\Classes\\exefile\\shell\\open\\command");
     assert(!strcmp(shell(XpNt::Profile::boot),XpNt::Profile::shell_mapping));
     assert(!strcmp(shell(XpNt::Profile::winlogon),"Explorer.exe"));
+    const char *text = shell("Software\\Classes\\txtfile\\shell\\open\\command");
+    assert(text && !strcmp(text,"C:\\WINDOWS\\system32\\NOTEPAD.EXE %1"));
+    assert(!strcmp(shell("Software\\Classes\\.txt"),"txtfile"));
+    assert(!shell("Software\\Classes\\.ini"));
+    assert(!shell("Software\\Classes\\inifile\\shell\\open\\command"));
     assert(open && !strcmp(open,"\"%1\" %*"));
     assert(!shell("Software\\Classes\\cplfile\\shell\\cplopen\\command"));
     const char *folder = shell("Software\\Classes\\Folder\\shell\\open\\command");

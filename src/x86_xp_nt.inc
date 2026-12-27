@@ -84,7 +84,14 @@ unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ord
         {"SHELL32.DLL", "ShellExecuteExW", 1},
         {"NTDLL.DLL", "RtlGetNtVersionNumbers", 3},
         {"NTDLL.DLL", "RtlFreeUnicodeString", 1},
+        {"NTDLL.DLL", "RtlFreeHeap", 3},
         {"NTDLL.DLL", "RtlInitUnicodeString", 2},
+        {"NTDLL.DLL", "RtlInitUnicodeStringEx", 2},
+        {"NTDLL.DLL", "RtlDosPathNameToNtPathName_U", 4},
+        {"NTDLL.DLL", "NtOpenFile", 6},
+        {"NTDLL.DLL", "NtCreateFile", 11},
+        {"NTDLL.DLL", "NtQueryInformationFile", 5},
+        {"NTDLL.DLL", "NtFsControlFile", 10},
         {"NTDLL.DLL", "RtlCopySid", 3},
         {"NTDLL.DLL", "NtQueryInformationToken", 5},
         {"NTDLL.DLL", "RtlConvertSidToUnicodeString", 3},
@@ -477,7 +484,8 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
         default: return 0;
         }
     }
-    API_CASE("RtlInitUnicodeString") {
+    API_CASE("RtlInitUnicodeString")
+    API_CASE("RtlInitUnicodeStringEx") {
         UnicodeString text = {};
         if (a[1]) {
             text.buffer = a[1];
@@ -487,6 +495,11 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
                 if (!ch) break;
                 text.length += 2;
             }
+            if (text.length == 0xfffc && API_IS(name,"RtlInitUnicodeStringEx")) {
+                unsigned short end = 0;
+                if (text.length > ~a[1] || !read(a[1]+text.length,&end,2)) return BadAddress;
+                if (end) return 0xc0000106; // STATUS_NAME_TOO_LONG
+            }
             text.maximum = text.length + 2;
         }
         return write(a[0], &text, sizeof text) ? 0 : BadAddress;
@@ -494,7 +507,10 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
     API_CASE("RtlFreeUnicodeString") {
         UnicodeString text = {};
         if (!read(a[0], &text, sizeof text) || !virtual_memory.Access(a[0], sizeof text, true)) return BadAddress;
-        if (text.buffer) Free(text.buffer);
+        if (text.buffer) {
+            if (AllocationSize(text.buffer)) Free(text.buffer);
+            else FreeProcessHeapBlock(text.buffer);
+        }
         text = {};
         return write(a[0], &text, sizeof text) ? 0 : BadAddress;
     }
@@ -552,7 +568,7 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
     // No NT boot manager, paging file or privilege changes on this host.
     // Return errors in the caller's API domain and leave output memory alone.
     API_CASE("RtlAdjustPrivilege") return 0xc0000061u; // STATUS_PRIVILEGE_NOT_HELD
-    API_CASE("NtClose") return 0xc0000008u; // STATUS_INVALID_HANDLE
+#include "x86_xp_nt_files.inc"
     API_CASE("RestartDialogEx") return 2; // IDCANCEL
     API_CASE("pSetupDoesUserHavePrivilege")
     API_CASE("pSetupIsUserAdmin")

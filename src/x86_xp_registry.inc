@@ -1,6 +1,29 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Registry names use the host's ANSI code page. The Windows API reports
 // registry value sizes in bytes for both its narrow and wide entry points.
+    API_CASE("RegQueryValueW") {
+        // The desktop reads the default value of a context-menu handler
+        // with the older (subkey, data, byte count) form.
+        if (!narrow(a[1],false,~0u,true)) { result = 1113; return true; }
+        const unsigned data = a[2], size = a[3];
+        unsigned capacity = 0;
+        if (!size || !virtual_memory.Access(size,4,true) ||
+            (data && !Read(size,&capacity,4))) { result = 87; return true; }
+        a[2] = 0;
+        result = Api("RegQueryValueA",a);
+        if (result) return true;
+        unsigned count = 0;
+        if (!Read(size,&count,4) || count > 65536) { result = 234; return true; }
+        const unsigned needed = count * 2;
+        if (data && count && capacity >= needed) {
+            a[2] = scratch.Make(count);
+            if (!a[2]) { result = 8; return true; }
+            result = Api("RegQueryValueA",a);
+            if (!result && !widen(data,a[2],count)) result = 87;
+        } else if (data && capacity < needed) result = 234;
+        if (!Store(size,&needed,4)) result = 87;
+        return true;
+    }
     API_CASE("RegOpenKeyW")
     API_CASE("RegOpenKeyExW")
     API_CASE("RegCreateKeyW")
