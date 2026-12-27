@@ -11,6 +11,7 @@
 #include "../src/arm64_machine.h"
 #undef private
 #include "../src/usb_keys.h"
+#include "../src/xp_tasks.h"
 #include "../sdk/lib/neo98_touch_abi.h"
 #include "crash_report_files.h"
 #include "guest_screen_scale.h"
@@ -261,6 +262,36 @@ static void host_dump_process(X86::Application &app, const char *label)
         if (t.wait_handle) host_describe_handle(app, i, t.wait_handle);
         for (unsigned n = 0; n < t.multiwait.count && n < 64; ++n) host_describe_handle(app, i, t.multiwait.objects[n]);
     }
+}
+// tops=3 samples the guest between actions. Count live allocations and
+// handles, not the highest slot used or the host translator's code cache.
+static void host_guest_resources(HostDeviceService::Service &hardware)
+{
+    unsigned processes = 0, threads = 0, kernel = 0, pages = 0, mounted = 0;
+    unsigned long long heap = 0;
+    for (unsigned i = 0; i < User::ProcessContextCount(); ++i) {
+        auto *app = static_cast<X86::Application *>(User::ProcessContextAt(i));
+        if (!app) continue;
+        ++processes;
+        threads += app->LiveThreads();
+        for (const auto &entry : app->kernel_handles) if (entry.kind) ++kernel;
+        for (const auto &block : app->AllocationBlocks()) if (block.used) heap += block.size;
+        pages += app->virtual_memory.CommittedPages();
+    }
+    for (char letter = 'A'; letter <= 'Z'; ++letter)
+        if (Volume::Mounted(letter)) mounted |= 1u << (letter - 'A');
+    // Observe the inventory already collected by the host. No media names,
+    // mount points or attach requests enter the script.
+    AH_Status status{};
+    hardware.Status(status);
+    unsigned discs = 0;
+    constexpr unsigned optical = AH_MEDIA_MOUNTED | AH_MEDIA_OPTICAL;
+    for (unsigned i = 0; i < status.media; ++i)
+        if ((status.medium[i].flags & optical) == optical) ++discs;
+    printf("NEO98 HOST resources windows=%u menus=%u gdi=%u processes=%u threads=%u "
+           "kernel=%u heap_bytes=%llu committed_pages=%u mounted=%u host_discs=%u failed_children=%u\n",
+           User::LiveWindows(), User::MenuCount(), Gdi::LiveObjects(), processes, threads,
+           kernel, heap, pages, mounted, discs, X86::Application::FailedChildren());
 }
 static void host_dump_all(X86::Application *a)
 {
@@ -3503,7 +3534,8 @@ int main(int real_argc, char **real_argv)
     // put on its clipboard goes to the pasteboard; a change of the pasteboard
     // that is not this host's own is offered to the guest, which fetches the
     // data when a program reads it.
-    long pasteboard_seen = -1;
+    long pasteboard_seen = -1, xp_cut_change = -1;
+    unsigned xp_cut_generation = 0;
     unsigned clipboard_seen = X86::HostClipboard::Guest().generation;
     auto serve_clipboard = [&]() {
         if (!HostPasteboard::Active()) return;
@@ -3527,8 +3559,18 @@ int main(int real_argc, char **real_argv)
             if (!text.empty() || !files.empty() || !image.empty()) {
                 pasteboard_seen = HostPasteboard::Write(text.empty() ? nullptr : &text, files.empty() ? nullptr : &files,
                                                         image.empty() ? nullptr : &image);
+                xp_cut_change = XpRuntime::standalone && guest.effect==2 && !files.empty() ?
+                    pasteboard_seen : -1;
+                xp_cut_generation = guest.generation;
                 printf("NEO98 HOST clipboard to mac text=%zu files=%zu effect=%u image=%zu change=%ld\n", text.size(),
                        files.size(), guest.effect, image.size(), pasteboard_seen);
+            } else if (xp_cut_change >= 0 && guest.generation == xp_cut_generation+1 &&
+                       !guest.files_bytes && !guest.text_units && !guest.image_bytes &&
+                       HostPasteboard::ChangeCount() == xp_cut_change) {
+                // Only retire the cut URLs we published. A newer pasteboard
+                // change belongs to another application and must survive.
+                pasteboard_seen = HostPasteboard::Write(nullptr,nullptr);
+                xp_cut_change = -1;
             } else printf("NEO98 HOST clipboard to mac: nothing the Mac can take\n");
             fflush(stdout);
         }
@@ -4385,6 +4427,19 @@ int main(int real_argc, char **real_argv)
             running = false;
         }
     };
+    auto request_quit = [&]() {
+        if (XpRuntime::standalone && running &&
+            ((a->Status() != X86::Application::Exited && a->Status() != X86::Application::Failed) || game_goes_on())) {
+            if (XpTasks::quit != XpTasks::Quit::Idle) return;
+            if (const unsigned task = XpTasks::Next(0,false,true)) {
+                if (machine_paused) machine_pause(false,"quit");
+                XpTasks::quit = XpTasks::Quit::Requested;
+                User::PostMessage(task,0,0,0);
+                return;
+            }
+        }
+        running = false;
+    };
     auto serve_menu = [&]() {
         HostMenu::Pump();
         serve_updates();
@@ -4463,7 +4518,7 @@ int main(int real_argc, char **real_argv)
             switch (request.action) {
             case HostMenu::Action::Reboot: reboot = true; running = false; break;
             case HostMenu::Action::Report: request_report("host-request"); break;
-            case HostMenu::Action::Quit: running = false; break;
+            case HostMenu::Action::Quit: request_quit(); break;
             case HostMenu::Action::Update: updates.Chosen(); break;
             case HostMenu::Action::UpdateAutomatic: updates.SetAutomatic(request.value != 0); break;
             case HostMenu::Action::Open: open_path(request.path); break;
@@ -5152,7 +5207,8 @@ int main(int real_argc, char **real_argv)
         }
         if (dump_requested) { dump_requested = 0; host_dump_all(a); }
         if (report_requested) { report_requested = 0; request_report("signal"); }
-        if (quit_requested) running = false;
+        if (quit_requested) { quit_requested = 0; request_quit(); }
+        if (XpTasks::quit == XpTasks::Quit::Accepted) running = false;
         serve_menu();
         if (front_requested) {
             const char *reason = front_requested;
@@ -5638,12 +5694,13 @@ int main(int real_argc, char **real_argv)
                 if (s.action == "tops") {
                     unsigned nodes[192], count = 0;
                     User::WindowSnapshot(User::GetDesktopWindow(), nodes, 192, count);
+                    if (s.x == 3) host_guest_resources(hardware);
                     printf("NEO98 HOST tops foreground=%x focus=%x\n", User::ForegroundActiveWindow(), User::GetFocus());
                     for (unsigned i = 0; i < count; ++i) {
                         const unsigned h = nodes[i];
-                        // tops=2: the child windows as well.
+                        // tops=2 or 3: the child windows as well.
                         const bool child = (User::Parent(h) && User::Parent(h) != User::GetDesktopWindow()) || (User::Style(h) & 0x40000000u);
-                        if (child && s.x != 2) continue;
+                        if (child && s.x != 2 && s.x != 3) continue;
                         char name[128] = {}, title[128] = {};
                         Gdi::RECT r{};
                         User::GetClassName(h, name, sizeof name);
@@ -6149,7 +6206,7 @@ int main(int real_argc, char **real_argv)
                 // program, as its own close button would (SC_CLOSE); NEO98
                 // goes on. Cmd+Q and the menu end NEO98 (Action::Quit).
                 if (close_asked) { close_asked = false; break; }
-                running = false;
+                request_quit();
                 break;
             case SDL_MOUSEMOTION: {
                 if (ev.motion.which == SDL_TOUCH_MOUSEID) break;
@@ -7002,7 +7059,7 @@ int main(int real_argc, char **real_argv)
         // process runs (DXSETUP's restart): the session end is agreed, so the
         // machine goes the way the hook would have taken it.
         if (unsigned flags = 0, code = 0;
-            a->Status() == X86::Application::Exited && X86::Application::SessionCommitted(flags, code)) {
+            running && a->Status() == X86::Application::Exited && X86::Application::SessionCommitted(flags, code)) {
             printf("NEO98 HOST exitwindows flags=%08x code=%u (shell ended first)\n", flags, code);
             fflush(stdout);
             if (!session_powers_off(flags)) {
@@ -7118,7 +7175,11 @@ int main(int real_argc, char **real_argv)
         char path[1024] = {};
         // Neither a state that is loaded nor an update is a reason for a report.
         const bool update_reboot = !strcmp(reboot_reason, "update");
-        if (report_on_reboot && !state_reboot && !update_reboot) write_report(*a, reboot_reason, path, sizeof path);
+        // XP logoff and restart are orderly guest requests. Do not collect
+        // a crash report or private session data on a successful exit.
+        const bool xp_exit = XpRuntime::standalone && !strcmp(reboot_reason, "exitwindows");
+        const bool report = report_on_reboot && !state_reboot && !update_reboot && !xp_exit;
+        if (report) write_report(*a, reboot_reason, path, sizeof path);
         // A restart through ExitWindowsEx is Windows 98's own end of the
         // session, where VMM swaps a replaced hive; a restart after
         // a hang is the reset button and does not. For an update Neo98 ends
@@ -7126,7 +7187,7 @@ int main(int real_argc, char **real_argv)
         if (update_reboot || !strcmp(reboot_reason, "exitwindows")) X86::Application::SystemExitHives();
         Files::System().Flush();
         Registry::Flush();
-        if (report_on_reboot && !state_reboot && !update_reboot) printf("NEO98 HOST reboot report=%s\n", path);
+        if (report) printf("NEO98 HOST reboot report=%s\n", path);
         else printf("NEO98 HOST restart reason=%s\n", reboot_reason);
         fflush(stdout);
         X86::Application::SetCrashHook(nullptr, nullptr);

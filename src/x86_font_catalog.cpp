@@ -6,6 +6,8 @@
 #include "win98_gdi_parameters.h"
 #include "win98_frame_control.h"
 #include "registry.h"
+#include "xp_runtime.h"
+#include "xp_font_sizes.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -183,6 +185,21 @@ void Application::LoadDisplayDpi()
     auto &registry = Registry::System();
     U key = Registry::Missing;
     bool created = false;
+    if (XpRuntime::standalone) {
+        // XP ThemeUI saves a DWORD in the current hardware profile and
+        // falls back to the machine-wide font DPI. Adopt it once at boot.
+        for (const char *path : XpDisplay::FontKeys) {
+            const Registry::Value *v = nullptr;
+            if (registry.Open(registry.roots[2], path, false, key, created) ||
+                registry.Query(key,"LogPixels",v) || !v || !v->data || v->size != 4 || v->type != 4) continue;
+            unsigned dpi = 0;
+            memcpy(&dpi, v->data, sizeof dpi);
+            if (!XpDisplay::ValidDpi(dpi)) continue;
+            Gdi::SetDpi(dpi,dpi,dpi,dpi);
+            return;
+        }
+        return;
+    }
     if (registry.Open(registry.roots[5], "Display\\Settings", false, key, created))
         return;
     auto number = [&](const char *name) {
@@ -287,7 +304,10 @@ void Application::LoadInstalledFonts()
     unsigned char *ini = nullptr;
     U size = 0;
     char boot[3][64] = {};
-    if (ReadGuestFile("C:\\WINDOWS\\SYSTEM.INI", ini, size))
+    if (XpRuntime::standalone) {
+        const auto &set = XpDisplay::RasterFonts[XpDisplay::FontSet(Gdi::Dpi().logical_y)];
+        for (U i=0; i<3; ++i) snprintf(boot[i],sizeof boot[i],"%s",set[i]);
+    } else if (ReadGuestFile("C:\\WINDOWS\\SYSTEM.INI", ini, size))
     {
         Section(ini, size, "boot", [&](const char *key, const char *value) {
             static const char *const keys[3] = {"fonts.fon", "fixedfon.fon", "oemfonts.fon"};
@@ -303,7 +323,7 @@ void Application::LoadInstalledFonts()
         static const char *const fallback[3] = {"vgasys.fon", "vgafix.fon", "vgaoem.fon"};
         U key = Registry::Missing;
         bool created = false;
-        const bool open = !registry.Open(registry.roots[5], "Display\\Settings", false, key, created);
+        const bool open = !XpRuntime::standalone && !registry.Open(registry.roots[5], "Display\\Settings", false, key, created);
         for (U i = 0; i < 3; ++i)
         {
             const Registry::Value *value = nullptr;

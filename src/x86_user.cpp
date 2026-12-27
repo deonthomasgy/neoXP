@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "user_settings.h"
-#include "xp_luna.h"
+#include "xp_luna_sizes.h"
 #include "win98_parameters.h"
 #include "win98_parameters_write.h"
 #include "win98_broadcast.h"
@@ -229,9 +229,11 @@ void Application::LoadWindowMetrics()
         unsigned char logfont[50] = {};
         const Registry::Value *value = nullptr;
         if (XpLuna::enabled) {
-            const auto &style = XpLuna::fonts[handle == 0x502 ? 0 : handle == 0x503 ? 1 : 2];
+            const unsigned index = handle == 0x502 ? 0 : handle == 0x503 ? 1 : handle == 0x501 ? 2 :
+                                   handle == 0x505 ? 3 : handle == 0x506 ? 4 : 5;
+            const auto &style = XpLuna::fonts[index];
             memcpy(logfont+18, style.face, strlen(style.face)+1);
-            points = style.points;
+            points = XpLuna::sizes[XpLuna::active_size].points[index];
             weight = style.weight;
         } else if (hive && !registry.Query(key, name, value) && value && value->data)
             memcpy(logfont, value->data, value->size < sizeof logfont ? value->size : sizeof logfont);
@@ -272,12 +274,13 @@ void Application::LoadWindowMetrics()
     sizes.menu_width = unsigned(size("MenuWidth", 18, true));
     sizes.menu_height = unsigned(size("MenuHeight", 18, true));
     if (XpLuna::enabled) {
+        const auto &scale = XpLuna::sizes[XpLuna::active_size];
         sizes.border_width = XpLuna::border;
-        sizes.scroll_width = sizes.scroll_height = XpLuna::scroll;
-        sizes.caption_width = XpLuna::caption_width;
-        sizes.caption_height = XpLuna::caption_height;
-        sizes.small_caption_width = sizes.small_caption_height = XpLuna::small_caption;
-        sizes.menu_width = sizes.menu_height = XpLuna::menu;
+        sizes.scroll_width = sizes.scroll_height = scale.scroll;
+        sizes.caption_width = scale.caption-2;
+        sizes.caption_height = scale.caption;
+        sizes.small_caption_width = sizes.small_caption_height = scale.small;
+        sizes.menu_width = sizes.menu_height = scale.menu;
     }
     User::ApplyNonClientMetrics(sizes);
     // USER, the minimized windows: MinWidth (154 pixels without it),

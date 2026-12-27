@@ -511,7 +511,13 @@ unsigned Application::ContinueSentWait(SendWait*wait,bool resumed,bool*completed
   r=SendState::Resolve(wait->record);
   if(!r||!r->sender_alive){lost=true;break;}
   if(r->flags&1)break;
-  if(r->timed&&Now()>=r->deadline){last_error=0;break;}
+  if(r->timed&&Now()>=r->deadline){
+   // A guest save prompt can be open indefinitely. Renew only a query
+   // already being dispatched to a window blocked on an actual dialog.
+   if(XpRuntime::standalone&&r->message==0x11&&r->phase==2&&XpTasks::Modal(r->hwnd))
+    r->deadline=Now()+5000000;
+   else {last_error=0;break;}
+  }
   auto*receiver=SendState::Owner(wait->record);
   if(r->phase==1&&!User::IsWindow(r->hwnd)){
    r->result=Win98SendCancel::VanishedResult(r->message);r->flags|=1;r->phase=3;break;}

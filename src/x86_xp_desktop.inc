@@ -44,7 +44,16 @@
         if (Api("GetCapture",nullptr) == list) Api("ReleaseCapture",nullptr);
         if (!dropped || !User::IsWindow(list)) return 1;
         const unsigned screen[] = {unsigned(point.x),unsigned(point.y)};
-        if (Api("WindowFromPoint",screen) != list || !User::ScreenToClient(list,&point)) return 1;
+        const unsigned dest = Api("WindowFromPoint",screen);
+        if (dest != list) {
+            if (dest && User::WindowProcess(dest)==process_id && XpLuna::Class(dest,"SysListView32") &&
+                XpLuna::Class(User::Parent(dest),"SHELLDLL_DefView")) {
+                const unsigned args[] = {list,source,~0u,keys,screen[0],screen[1],dest};
+                XpExplorerApi("XPDesktopDrop",args);
+            }
+            return 1;
+        }
+        if (!User::ScreenToClient(list,&point)) return 1;
         Gdi::RECT area{};
         if (!User::GetClientRect(list,&area) || area.right > 32767 || area.bottom > 32767 ||
             point.x < 0 || point.x >= area.right ||
@@ -55,11 +64,12 @@
         const unsigned target = Store(mem,hit,sizeof hit) ? Send(list,0x1012,0,mem) : source;
         if (target != ~0u) {
             Free(mem);
-            const unsigned args[] = {list,source,target,keys,screen[0],screen[1]};
+            const unsigned args[] = {list,source,target,keys,screen[0],screen[1],list};
             XpExplorerApi("XPDesktopDrop",args);
             return 1;
         }
-        if (right || (User::Style(list) & 0x100)) {
+        if (!XpLuna::Class(User::Parent(User::Parent(list)),"Progman") ||
+            right || (User::Style(list) & 0x100)) {
             Free(mem);
             return 1;
         }
@@ -137,38 +147,42 @@
             !value->data || !value->size || value->size > 260 || value->data[value->size-1]) return 0;
         char desktop[260] = {};
         if (files.FullPath(reinterpret_cast<const char *>(value->data),desktop)) return 0;
-        auto inside = [&](unsigned name) {
-            char path[260] = {};
-            if (!name || files.FullPath(ReadString(name),path)) return false;
-            char *end = strrchr(path,'\\');
-            if (!end || !end[1]) return false;
-            *end = 0;
-            return !strcasecmp(path,desktop);
-        };
-        // The Recycle Bin is a virtual folder. Directory watchers cover
-        // the physical storage, but XP's view has to reread INFO2 after
-        // an object enters or leaves the bin. Queue Refresh so the move
-        // and the index update finish before DefView enumerates again.
-        auto recycled = [&](unsigned name) {
+        bool refresh = false;
+        auto parent = [&](unsigned name) {
             char path[260]{};
-            if (!name || files.FullPath(ReadString(name),path)) return false;
-            const char *leaf = strrchr(path,'\\');
-            return leaf && leaf==path+11 && path[1]==':' && !strncasecmp(path+2,"\\RECYCLED",9) &&
-                   (leaf[1]=='d' || leaf[1]=='D') && (leaf[2]|32)==(path[0]|32) &&
-                   leaf[3]>='0' && leaf[3]<='9';
+            if (!name || files.FullPath(ReadString(name),path)) return Files::Invalid;
+            char *end = strrchr(path,'\\');
+            if (!end || !end[1]) return Files::Invalid;
+            // The XP volume uses RECYCLED, whose children are DcN.ext on
+            // drive C. Map those records to the virtual Recycle Bin.
+            if (end==path+11 && !strncasecmp(path+2,"\\RECYCLED",9) &&
+                (end[1]|32)=='d' && (end[2]|32)==(path[0]|32) && end[3]>='0' && end[3]<='9') {
+                refresh = true;
+                return Files::Invalid-1;
+            }
+            if (end==path+2) ++end;
+            *end=0;
+            if (!strcasecmp(path,desktop)) refresh = true;
+            unsigned id=0;
+            return files.store.Lookup(path,id) ? Files::Invalid : id;
         };
-        const bool bin = recycled(a[0]) || recycled(a[1]);
-        if (bin) {
+        const unsigned from=parent(a[0]), to=parent(a[1]);
+        if (from!=Files::Invalid || to!=Files::Invalid) {
+            // Other XP views belong to different apartments. Let each
+            // resolve its current PIDL after the index and move finish.
+            auto &message = xp_explorer_objects.change_message;
+            if (!message) message = RegisterMessage("neoXP DefView change");
             for (const char *klass : {"CabinetWClass","ExploreWClass"}) {
                 unsigned frame = 0;
-                while ((frame = User::FindWindowEx(0,frame,klass,"Recycle Bin"))) {
+                while (message && (frame = User::FindWindowEx(0,frame,klass,nullptr))) {
                     if (User::WindowProcess(frame) != process_id) continue;
                     const auto view = User::FindWindowEx(frame,0,"SHELLDLL_DefView",nullptr);
-                    if (view) User::PostMessage(view,0x111,0x7103,0);
+                    if (view) User::PostMessage(view,message,from,to);
                 }
             }
         }
-        if (!bin && !inside(a[0]) && !inside(a[1])) return 0;
+        if (!refresh) return 0;
         const unsigned view = User::FindWindowEx(shell,0,"SHELLDLL_DefView",nullptr);
         return view && User::PostMessage(view,0x111,0x7103,0);
     }
+#include "x86_xp_view_change.inc"

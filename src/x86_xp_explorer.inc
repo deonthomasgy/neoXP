@@ -5,6 +5,7 @@
 #include "xp_luna_shell.h"
 #include "xp_luna_panel.h"
 #include "xp_start.h"
+#include "xp_notify.h"
 #include "xp_file_transfer.h"
 #include "xp_start_dialog.h"
 namespace X86
@@ -119,6 +120,7 @@ unsigned Application::XpExplorerApi(ApiName name, const unsigned *a)
 #include "x86_xp_boot.inc"
 #include "x86_xp_transfer.inc"
 #include "x86_xp_taskband.inc"
+#include "x86_xp_session.inc"
 #include "x86_xp_start_dialog.inc"
 #include "x86_xp_link.inc"
 #include "x86_xp_variant.inc"
@@ -233,8 +235,22 @@ unsigned Application::XpExplorerApi(ApiName name, const unsigned *a)
         }
         return 0;
     }
+    API_CASE("XPQueryLogonUI") {
+        // XP SHELL32 queries MSGINA before choosing the session dialog.
+        // This profile has no Winlogon or fast user switching service.
+        if (!a[0] || !a[1] || !virtual_memory.Access(a[0],4,true) ||
+            !virtual_memory.Access(a[1],4,true)) return 0x80004003u;
+        Write32(a[0],0);
+        Write32(a[1],0);
+        return 0x80004002u; // no logon UI provider, use the shell dialog
+    }
     API_CASE("DelayLoadFailureHook") {
-        if (!a[0] || a[1] <= 65535) return 0;
+        if (!a[0]) return 0;
+        if (a[1] <= 65535) {
+            if (XpRuntime::standalone && Same(ReadString(a[0]),"MSGINA.DLL"))
+                return XpExplorerImport("MSGINA.DLL",nullptr,a[1]);
+            return 0;
+        }
         const char *library = ReadString(a[0]);
         if (XpRuntime::standalone && (Same(library,"OLE32.DLL") || Same(library,"MPR.DLL") ||
             Same(library,"NETAPI32.DLL") || Same(library,"UXTHEME.DLL") ||

@@ -1705,6 +1705,11 @@ U Session::SetDisposition(U handle, bool remove)
     if (!node || node->parent==Invalid || (node->attributes & 1)) return 5;
     if (store.Sealed(h->node)) return 19;
     if (store.ImageHeld(h->node)) return 32;
+    if (node->attributes & 16) {
+        U child = Invalid;
+        const U error = store.Enumerate(h->node,0,child);
+        if (error != 18) return error ? error : 145;
+    }
     char path[260];
     if (!store.Path(h->node,path)) return 3;
     return SetDeleteOnClose(handle,path) ? 0u : 8u;

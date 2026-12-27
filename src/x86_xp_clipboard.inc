@@ -247,6 +247,7 @@
             Write32(a[2]+4,0);
             return 0x40130; // DATA_S_SAMEFORMATETC
         }
+#include "x86_xp_feedback.inc"
         const bool query = API_IS(name,"ClipQueryGetData");
         if (!query && !API_IS(name,"ClipGetData")) return 0x80004001;
         Format fmt{};

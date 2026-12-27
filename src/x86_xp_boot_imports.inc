@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+        {"MSGINA.DLL","XPQueryLogonUI",2,16},
+        {"SHELL32.DLL","XPExitWindowsDialog",1,60},
+        {"NEOXP.EXPLORER","XPSessionDialog",4},
+        {"SHELL32.DLL","Shell_NotifyIconA",2},
+        {"SHELL32.DLL","Shell_NotifyIconW",2},
         {"KERNEL32.DLL","GetSystemDefaultUILanguage",0},
         {"KERNEL32.DLL","CopyFileExW",6},
         {"KERNEL32.DLL","CopyFileW",3},
@@ -10,6 +15,7 @@
         {"WINSPOOL.DRV","OpenPrinterW",3},
         {"WINSPOOL.DRV","ClosePrinter",1},
         {"MPR.DLL","WNetGetConnectionW",3},
+        {"MPR.DLL","WNetGetUserW",3},
         {"NTDLL.DLL","RtlNtStatusToDosError",1},
         {"OLE32.DLL","CLSIDFromString",2},
         {"OLE32.DLL","CoCancelCall",2},

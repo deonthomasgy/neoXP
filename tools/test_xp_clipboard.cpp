@@ -15,7 +15,19 @@ struct Guest {
     } virtual_memory;
     unsigned char bytes[16384]{};
     unsigned refs = 1, released = 0, thread = 1, sequence = 0;
-    bool busy = false, refuse = false;
+    bool busy = false, refuse = false, drop = false;
+    struct {
+        struct {
+            bool first = false, second = false;
+            unsigned Lookup(const char *path, unsigned &) const {
+                if (!strcmp(path,"C:\\first")) return first ? 0 : 2;
+                assert(!strcmp(path,"C:\\second"));
+                return second ? 0 : 2;
+            }
+        } store;
+    } files;
+    unsigned AnsiWide(unsigned c) const { return c; }
+    unsigned AnsiNarrow(unsigned c) const { return c<256 ? c : '?'; }
     bool blocks[32]{};
     unsigned sizes[32]{};
     unsigned payload[32]{}, effect = 0;
@@ -28,7 +40,10 @@ struct Guest {
     unsigned NewImport(const char *, const char *name, unsigned) { return ApiId(name); }
     unsigned ThreadId() const { return thread; }
     unsigned RegisterMessage(const char *s) const {
-        return !strcmp(s,"Preferred DropEffect") ? 0xc001 : 0xc002;
+        const char *formats[] = {"Preferred DropEffect","Shell IDList Array","TargetCLSID",
+                                 "Performed DropEffect","Logical Performed DropEffect","Paste Succeeded"};
+        for (unsigned i=0;i<6;++i) if (!strcmp(s,formats[i])) return 0xc001+i;
+        return 0;
     }
     unsigned Allocate(unsigned n) {
         assert(n && n<=256);
@@ -67,6 +82,13 @@ struct Guest {
     }
     unsigned CopyXpClipboardData(unsigned format, unsigned seq) {
         if (sequence != seq || !ClipboardApi("IsClipboardFormatAvailable",&format)) return 0;
+        if (format==15 && drop) {
+            constexpr char16_t names[]=u"C:\\first\0C:\\second\0";
+            const unsigned header[5] = {20,0,0,0,1};
+            const unsigned p = Allocate(20+sizeof names);
+            assert(Store(p,header,20) && Store(p+20,names,sizeof names));
+            return p;
+        }
         const unsigned p = Allocate(4);
         Write32(p,format==0xc001 ? effect : payload[format]);
         return p;
@@ -233,6 +255,49 @@ int main() {
     assert(!g.Run("OleSetClipboard",0) && !g.payload[15] && !g.effect);
     for (unsigned p : {en,clone,obj}) assert(!g.Run("ClipRelease",p));
     for (bool used : g.blocks) assert(!used);
+    // A paste target can report MOVE even when the user canceled.
+    // Feedback is private to the proxy. Never consume an incomplete,
+    // copied or superseded selection.
+    g.drop = true;
+    for (unsigned scenario=0; scenario<5; ++scenario) {
+        g.thread = 1;
+        assert(!g.Run("OleSetClipboard",64));
+        g.thread = 2;
+        assert(!g.Run("OleGetClipboard",16));
+        const unsigned proxy=g.Read32(16);
+        g.files.store.first = scenario==0;
+        g.files.store.second = scenario<=1;
+        if (scenario==2) g.effect=5;
+        if (scenario==3) ++g.sequence;
+        const unsigned before=g.sequence;
+        const unsigned format[] = {0xc004,0,1,~0u,1};
+        assert(g.Store(256,format,sizeof format));
+        const unsigned block=g.Allocate(4);
+        g.Write32(block,2);
+        const unsigned medium[]={1,block,0};
+        assert(g.Store(400,medium,sizeof medium));
+        const unsigned released=g.released;
+        const unsigned response = g.Run("ClipSetData",proxy,256,400,0);
+        assert(g.released==released && g.Read32(block)==2);
+        assert(g.sequence==before && g.payload[15]==123);
+        if (scenario<4) {
+            assert(response==0x80040064 && g.Run("ClipGetData",proxy,256,420)==0x80040064);
+            assert(g.Run("ClipSetData",proxy,256,400,1)==0x80040064 && g.released==released);
+            g.Free(block);
+        } else {
+            assert(!response && !g.Run("ClipGetData",proxy,256,420));
+            assert(g.Read32(g.Read32(424))==2);
+            g.Free(g.Read32(424));
+            g.Write32(256,0xc005);
+            assert(!g.Run("ClipSetData",proxy,256,400,1) && g.released==released+1);
+        }
+        assert(!g.Run("ClipRelease",proxy));
+        g.thread=1;
+        assert(!g.Run("OleSetClipboard",0) && g.refs==1);
+        for (bool used : g.blocks) assert(!used);
+    }
+    g.drop=false;
+    puts("PASS XP cut feedback, two-file completion, cancellation, stale data, copies and ownership");
     // Explorer transfers selected files to a worker using a private stream.
     // The source apartment and the session clipboard can change immediately.
     assert(g.Store(192,iid,sizeof iid));

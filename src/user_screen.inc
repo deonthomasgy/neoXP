@@ -563,6 +563,7 @@ void PublishScreenBytes()
         stride == screen_surface.stride)
     {
         memcpy(published_frame, bits, size_t(published_width) * size_t(published_height) * 4u);
+        if (XpTasks::selection) PaintXpTaskSwitcher();
         ApplyGamma();
         // The copy took the pointer with it, as below. A caller that is not
         // Render (ScreenChanged after a DirectDraw blit to the primary
@@ -576,6 +577,7 @@ void PublishScreenBytes()
     const Modes::Surface source{bits, screen_surface.width, screen_surface.height,
                                 stride, screen_surface.depth, screen_surface.colors};
     Modes::Publish(source, published_frame, published_width, published_height, published_width * 4);
+    if (XpTasks::selection) PaintXpTaskSwitcher();
     ApplyGamma();
     // The new image has no pointer overlay. Draw the pointer again from the
     // mode surface; MovePointer therefore remains idempotent in application

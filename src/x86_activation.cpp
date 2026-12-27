@@ -4,6 +4,7 @@
 #include "win98_cbt_hooks.h"
 #include "x86_app.h"
 #include "user_settings.h"
+#include "xp_tasks.h"
 #include "win16_machine.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -1002,7 +1003,12 @@ bool Application::TaskDeactivating(unsigned hwnd)
 unsigned Application::ActivateNext(unsigned hwnd, unsigned code)
 {
     ActivationEnvironment e(*this);
-    const unsigned target = Win98Activation::Target(e, hwnd, code);
+    unsigned target = Win98Activation::Target(e, hwnd, code);
+    // Clicking a desktop icon makes Progman the previous queue. Closing
+    // the new XP folder should uncover another task, if one is visible.
+    if (XpRuntime::standalone && code == 3 && !User::Owner(hwnd) &&
+        XpTasks::ShellWindow(target) && !XpTasks::ShellWindow(hwnd))
+        if (const auto next = XpTasks::Next(hwnd,false,false); next && next != hwnd) target = next;
     if (ActivationTrace())
         fprintf(stderr, "ACTIVATE next process=%u hwnd=%u code=%u target=%u previous_queue=%u\n", ProcessId(), hwnd,
                 code, target, e.globals.previous_queue);
@@ -1193,7 +1199,10 @@ unsigned Application::ShowTransition(unsigned hwnd, unsigned command, unsigned b
             if (count == 1 && User::WindowThread(hwnd) != User::ForegroundQueue() &&
                 (!(flags & 0x10) || WindowQueue(hwnd).active == hwnd))
             {
-                SwitchForeground(hwnd, ForegroundQueueOnly);
+                // Show Desktop can restore an XP folder whose queue lost
+                // its only active window when the folder was minimized.
+                const bool activate = XpRuntime::standalone && !WindowQueue(hwnd).active && !(flags & 0x10);
+                SwitchForeground(hwnd, activate ? 2u : ForegroundQueueOnly);
                 if (state == Failed || state == Exited || !User::IsWindow(hwnd)) return visible;
             }
         }

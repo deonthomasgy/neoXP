@@ -272,6 +272,7 @@ void SetCaretBracket(void*,CaretBracket);
 using FrameIcon = bool (*)(void *, Gdi::HDC, int x, int y, unsigned icon, int width, int height);
 void SetFrameIcon(void *, FrameIcon);
 bool DrawTaskIcon(HWND, Gdi::HDC, int x, int y);
+void SelectXpTask(HWND);
 // The size an icon handle of the window's process names in its header, as
 // BUTTON reads it from CURSORICONINFO for BS_ICON.
 using IconSizeQuery = bool (*)(void *, unsigned icon, int &width, int &height);

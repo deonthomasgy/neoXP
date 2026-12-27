@@ -43,6 +43,7 @@
 #include "win98_wake_mask.h"
 #include "win98_display_modes.h"
 #include "xp_luna_draw.h"
+#include "xp_tasks.h"
 
 namespace User {
 bool PopupRouteInput(const InputPacket&);void PaintPopupMenus();void ResetPopupMenus();void PopupWindowDestroyed(HWND);
@@ -260,8 +261,8 @@ HWND host_pointer_window = 0;
 DibEng::Bitmap HostBitmap(HWND);
 Gdi::HDC HostFrameDC(HWND);
 void FreeHostSurface(Window &);
-// The published frame has a device context of its own, and the only thing
-// that ever draws into it is the pointer overlay; see MovePointer.
+// The published frame has its own DC for transient overlays such as
+// the pointer and XP's Alt+Tab task chooser.
 Gdi::HDC published_dc = 0;
 void ResetPointerOverlay();
 void DropScreenLease(void *context, unsigned pid);
@@ -1220,6 +1221,7 @@ unsigned NativeSignature(HWND h, const Window &w);
 #include "user_scroll_family_draw.inc"
 #include "user_xp_luna.inc"
 #include "user_caption_draw.inc"
+#include "user_xp_task_switcher.inc"
 unsigned ClassBackground(const Window &w)
 {
     if (w.class_record)
@@ -2709,6 +2711,19 @@ void (*system_colour_listener)(unsigned, unsigned) = nullptr;
 void SetSystemColourListener(void (*listener)(unsigned, unsigned)) { system_colour_listener = listener; }
 #include "user_screen.inc"
 #include "user_host_surfaces.inc"
+void SelectXpTask(HWND target)
+{
+    const bool changed = target != XpTasks::selection;
+    XpTasks::selection = target;
+    // Alt+Tab consumes the packet before an idle guest receives a message.
+    // Refresh the published surface now instead of waiting for a timer.
+    if (!changed || rendering || serving_controls || ScreenLockedElsewhere(CurrentProcess(),CurrentThread())) {
+        screen_touched = true;
+        return;
+    }
+    PublishScreen();
+    ++frame_serial;
+}
 bool Initialize()
 {
     if (screen) return true;
@@ -2738,6 +2753,7 @@ bool Initialize()
 }
 void Shutdown()
 {
+    XpTasks::selection = 0;
     TouchReset();
     shell_fullscreen = false;
     host_hidden_window = 0;

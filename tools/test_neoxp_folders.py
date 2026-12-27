@@ -32,7 +32,7 @@ MUSIC = ('My Music', PERSONAL + r'\My Music')
 SONGS = ('Sample Music', SHARED + r'\My Music\Sample Music')
 TEST = (FIXTURE, 'C:\\' + FIXTURE)
 FAILURE = re.compile(rb'EXCEPTION [0-9a-f]{8}|Unimplemented API |FAULT BOX|CRASHREPORT|'
-                     rb'NEO98 HOST failed|DLL dependency load failed|MISSING IMPORT |'
+                     rb'NEO98 HOST (?:failed|deadline)|DLL dependency load failed|MISSING IMPORT |'
                      rb'CreateThread failed|DLL mapped C:\\WINDOWS\\SYSTEM\\|'
                      rb'\\WINDOWS\\NEO98HW.EXE|\\COMMAND\\START.EXE|class=AutoRunMain', re.I)
 

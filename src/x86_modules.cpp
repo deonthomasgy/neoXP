@@ -349,7 +349,8 @@ bool Application::XpShellClient()
     return Same(modules[0].path,"C:\\WINDOWS\\explorer.exe") || Same(modules[0].path,XpCompat::Winver) ||
            Same(modules[0].path,XpCompat::Verifier) ||
            (XpCompat::Launcher(modules[0].path) &&
-            (FindModule(XpDisplay::panel) != Missing ||
+            (FindModule(XpDisplay::panel) != Missing || FindModule(XpCompat::Connections) != Missing ||
+             FindModule(XpCompat::TimeDate) != Missing ||
              FindModule("C:\\WINDOWS\\system32\\sysdm.cpl") != Missing));
 }
 unsigned Application::LoadModule(const char *input, unsigned parent)
@@ -722,6 +723,8 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
     }
     const bool xp_library = xp_shell && binding &&
         (Same(importer, XpDisplay::panel) || Same(importer, XpDisplay::theme) ||
+         Same(importer, XpCompat::Connections) ||
+         Same(importer, XpCompat::TimeDate) ||
          Same(importer, XpDisplay::viewer) || Same(importer, XpDisplay::imaging) ||
          Same(importer, "C:\\WINDOWS\\system32\\sysdm.cpl") ||
          Same(importer, "C:\\WINDOWS\\system32\\netid.dll") ||
@@ -767,6 +770,8 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
                  (Same(dll, "USER32.DLL") && name && strcmp(name, "SendMessageW")) ||
                  (Same(dll, "SHLWAPI.DLL") && Same(importer, "C:\\WINDOWS\\system32\\browseui.dll")))
             *address = app.XpExplorerImport(dll, name, ordinal);
+        if (!*address && Same(importer,XpCompat::TimeDate) && Same(dll,"IMM32.DLL"))
+            *address = app.XpNtImport(dll,name,ordinal);
         if (!*address && (Same(dll, "NTDLL.DLL") || Same(dll, "KERNEL32.DLL") || Same(dll, "ADVAPI32.DLL"))) {
             *address = app.XpNtImport(dll, name, ordinal);
             if (!*address) *address = app.XpExplorerImport(dll, name, ordinal);
@@ -903,6 +908,9 @@ unsigned Application::ModuleProcedure(unsigned index, const char *name, unsigned
     if (index >= ModuleCapacity || !modules[index].kind || modules[index].unloading || recursion >= 16)
         return 0;
     auto &m = modules[index];
+    if (m.kind == 2 && XpRuntime::standalone && xp_compatibility && !Arm64Process() && name &&
+        Same(Leaf(m.path),"SHELL32.DLL") && (!strcmp(name,"Shell_NotifyIconA") || !strcmp(name,"Shell_NotifyIconW")))
+        return XpExplorerImport(Leaf(m.path),name,ordinal);
     if (m.kind == 2 && XpShellClient() &&
         (Same(Leaf(m.path),"OLE32.DLL") || Same(Leaf(m.path),"OLEAUT32.DLL") || Same(Leaf(m.path),"USERENV.DLL")))
         return XpExplorerImport(Leaf(m.path),name,ordinal);

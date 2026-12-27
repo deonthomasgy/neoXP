@@ -3,6 +3,7 @@
 #include "x86_app.h"
 #include "x86_xp_compat.h"
 #include "xp_runtime.h"
+#include "xp_tasks.h"
 #include "xp_nt_version.h"
 #include "xp_shared_data.h"
 #include "xp_luna_shell.h"
@@ -5764,6 +5765,14 @@ unsigned Application::CallWindow(unsigned hwnd, unsigned message, unsigned wp, u
 unsigned Application::CallWindowProcedure(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned tail)
 {
     unsigned procedure = User::Procedure(hwnd), arguments[] = {hwnd, message, wp, lp};
+    // Marshal OLE drops to the apartment that owns this registered view.
+    // A message by itself supplies neither a stream nor an object pointer.
+    if (message >= 0xc000 && xp_compatibility && XpRuntime::standalone) {
+        if (message == xp_explorer_objects.drop.message && hwnd == xp_explorer_objects.drop.window)
+            return XpExplorerApi("XPDeliverDrop",arguments);
+        if (message == xp_explorer_objects.change_message && XpLuna::Class(hwnd,"SHELLDLL_DefView"))
+            return XpExplorerApi("XPFolderChanged",arguments);
+    }
     if (message == 0x4e && xp_compatibility && (XpLuna::enabled || XpRuntime::standalone) &&
         !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
         XpExplorerApi("XPStartNotify", arguments)) return 0;
@@ -6044,6 +6053,28 @@ void Application::RawKey(unsigned key, unsigned character, bool down, unsigned s
     // this console would lose a keystroke Win98 delivers.
     // The hot keys and the Windows key as the key happens, before any
     // queue (and a console) takes it (User::KeyEventHotKeys).
+    if (XpRuntime::standalone) {
+        // Keep the current z-order during repeated Tab presses. Let the
+        // normal foreground request restore a minimized target on Alt-up.
+        const unsigned selected = XpTasks::selection;
+        if (packet.key == 9 && User::PhysicalKeyDown(0x12) && !User::PhysicalKeyDown(0x11)) {
+            if (down) {
+                const auto active = selected ? selected : User::GetForegroundWindow();
+                User::SelectXpTask(XpTasks::Next(active,User::PhysicalKeyDown(0x10),true));
+                User::MenuKeyFlags(User::ForegroundQueue(),8,0);
+            }
+            return;
+        }
+        if (selected && packet.key == 0x1b && down) { User::SelectXpTask(0); return; }
+        if (selected && packet.key == 0x12 && !down) {
+            if (User::IsWindow(selected) && User::IsVisible(selected)) {
+                RequestForeground(selected);
+                User::PostMessage(selected,0,0,0);
+            }
+            User::SelectXpTask(0);
+            return;
+        }
+    }
     if (User::KeyEventHotKeys(packet)) return;
     if(console && !User::WindowProcess(User::GetFocus()))
     {
@@ -6139,6 +6170,8 @@ void Application::MouseButtons(int x, int y, unsigned buttons, const Gdi::POINT 
     mouse_x = x;
     mouse_y = y;
     auto packet = User::CaptureMouse(x, y, buttons, SystemTime());
+    if (XpTasks::selection && (packet.changed || packet.moved))
+        User::SelectXpTask(buttons ? 0 : XpTasks::selection);
     // SetCursorPos also requests a mouse message at an unchanged position;
     // the newly exposed window/tool under that position must see the move.
     if (dinput_warping || injected_move) packet.moved = true;
@@ -9803,13 +9836,14 @@ unsigned Application::Api(ApiName name, const unsigned *a)
         for (auto value : stock)
             if (value && Gdi::SameObject(value, a[0]))
                 return 1; // Stock objects survive DeleteObject.
-        bool result = Gdi::DeleteObject(a[0]);
-        if (result && !Gdi::ObjectExists(a[0]))
+        const bool deleted = Gdi::DeleteObject(a[0]);
+        const bool deferred = !deleted && XpRuntime::standalone && Gdi::DeferFontDeletion(a[0]);
+        if (deferred || (deleted && !Gdi::ObjectExists(a[0])))
         {
             for (auto &f : fonts) if (f.handle == a[0]) f.handle = 0;
             for (auto &object : gdi_objects) if (object.handle == a[0]) object = {};
         }
-        return result;
+        return deleted || deferred;
     }
     API(GetDeviceCaps) return Gdi::DeviceCaps(a[0],a[1]);
     API(GetTextMetricsA) return GdiApi(name,a);

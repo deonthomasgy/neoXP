@@ -3,6 +3,7 @@
 #include "win98_virtual.h"
 #include "win98_resource_write.h"
 #include "x86_app.h"
+#include "xp_runtime.h"
 #include "pc_bios.h"
 #include "system_vm.h"
 #include "win98_ne_image.h"

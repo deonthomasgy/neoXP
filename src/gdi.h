@@ -299,6 +299,7 @@ bool SysDeleteObject(HGDIOBJ);                       // GDI.605, ignores the pri
 HGDIOBJ GetCurrentObject(HDC,unsigned);
 HGDIOBJ SelectObject(HDC, HGDIOBJ);
 bool DeleteObject(HGDIOBJ);
+bool DeferFontDeletion(HFONT); // XP: delete a selected font at the last DC release
 int SaveDC(HDC);
 bool RestoreDC(HDC, int saved);
 int SavedStates(HDC);

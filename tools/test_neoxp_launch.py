@@ -59,7 +59,8 @@ def finder(host, machine, *, missing=False):
                 'neoXP visual style: Windows XP (Luna Blue)', r'DLL mapped C:\WINDOWS\system32\shell32.dll ',
                 'title=Version 5.1 (Build 2600', 'Service Pack 3)', 'End-User License Agreement',
                 'menu-script quit ok')
-    invalid = ('CRASHREPORT', 'FAULT BOX', 'Unimplemented API', 'EXCEPTION c0000005', 'NEO98 HOST failed',
+    invalid = ('CRASHREPORT', 'FAULT BOX', 'Unimplemented API', 'EXCEPTION c0000005',
+               'NEO98 HOST failed', 'NEO98 HOST deadline',
                'Windows Me', 'Windows Millennium', 'Windows 98', 'NeoMe', '<A>', '</A>',
                'SYSTEM.INI [boot]', 'DLL mapped C:\\WINDOWS\\SYSTEM\\', r'\WINDOWS\NEO98HW.EXE',
                'class=AutoRunMain')
@@ -124,6 +125,7 @@ def pair(host, machine, first, second, *, regular_app=False):
         text = log.read().decode(errors='replace')
     if process.returncode or 'menu-script quit ok' not in text or any(
             s in text for s in ('FAULT BOX', 'CRASHREPORT', 'EXCEPTION c0000005', 'DLL dependency load failed',
+                                'NEO98 HOST failed', 'NEO98 HOST deadline', 'Unimplemented API',
                                 r'\COMMAND\START.EXE', r'\WINDOWS\NEO98HW.EXE')):
         raise AssertionError(f'Host failed during {first} to {second} launch')
     frames = tops(text)
@@ -161,6 +163,7 @@ def theme_sounds(host, machine):
         log = result.stdout
         sound = (rb'file=C:\WINDOWS\Media\Windows XP Startup.wav' if audible else b'file=<none>')
         if (result.returncode or b'menu-script quit ok' not in log or b'CRASHREPORT' in log or
+                b'NEO98 HOST deadline' in log or b'NEO98 HOST failed' in log or
                 b'SOUND session name=SystemStart ' + sound not in log):
             raise AssertionError('Unexpected XP startup sound after changing themes')
     print('PASS XP theme sound inheritance, explicit silence and No Sounds', flush=True)

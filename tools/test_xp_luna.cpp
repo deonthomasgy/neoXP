@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Synthetic strips and guest commands only. No installed Windows resources.
 #include "xp_luna_panel.h"
+#include "xp_luna_sizes.h"
+#include "xp_font_sizes.h"
 #include "x86_xp_compat.h"
 #include "host_xp_luna.h"
 #include <cassert>
@@ -9,6 +11,25 @@ using namespace XpLuna;
 
 int main()
 {
+    const unsigned char normal[] = "NormalSize", large[] = "largefonts", extra[] = "ExtraLargeFonts";
+    assert(!SavedSize(nullptr, 0) && !SavedSize(normal, sizeof normal));
+    assert(SavedSize(large, sizeof large) == 1 && SavedSize(extra, sizeof extra) == 2);
+    assert(!SavedSize(large, sizeof large-1) && !SavedSize(extra, sizeof extra-1));
+    for (unsigned index=0; index<6; ++index) {
+        assert(XpLuna::sizes[0].points[index]==XpLuna::fonts[index].points);
+        assert(XpLuna::sizes[1].points[index] > XpLuna::sizes[0].points[index]);
+        assert(XpLuna::sizes[2].points[index] >= XpLuna::sizes[1].points[index]);
+    }
+    const auto sizes = XpDisplay::FontSizes(
+        "[Version]\r\nUnrelated = 144\r\n[FONT SIZES]\r\n%sm% = 96\r\n%lg%=120 ; comment\r\n"
+        "Zero=0\nNegative=-96\nMalformed=120px\nOverflow=4294967392\n"
+        "[Strings]\r\nSM = \"Small Fonts\"\r\nlg = Large Fonts");
+    assert(sizes.size()==2 && sizes[0].label=="Small Fonts" && sizes[0].dpi==96);
+    assert(sizes[1].label=="Large Fonts" && sizes[1].dpi==120);
+    assert(XpDisplay::FontSizes("[Strings]\nsize=96").empty());
+    assert(XpDisplay::FontSizes(std::string("[Font Sizes]\nx=96")+'\0'+"x").empty());
+    assert(!XpDisplay::ValidDpi(95) && XpDisplay::ValidDpi(480) && !XpDisplay::ValidDpi(481));
+    assert(XpDisplay::FontSet(108)==0 && XpDisplay::FontSet(109)==1);
     HostXpLuna::Bytes other;
     assert(!HostXpLuna::Supported(other));
     other.resize(XpDisplay::style_size-1);
@@ -114,6 +135,13 @@ int main()
     assert(PanelCommand(XpCompat::Rundll,R"("C:\WINDOWS\system32\rundll32.exe" C:\WINDOWS\system32\shell32.dll,Control_RunDLL SYSDM.CPL)") ==
            R"("C:\WINDOWS\system32\rundll32.exe" shell32.dll,Control_RunDLL C:\WINDOWS\system32\SYSDM.CPL)");
     assert(PanelCommand(XpCompat::Rundll,R"(rundll32 C:\Other\shell32.dll,Control_RunDLL SYSDM.CPL)").empty());
+    const char *network = "rundll32 shell32.dll,Control_RunDLL ncpa.cpl";
+    assert(PanelCommand(XpCompat::Rundll,network).empty());
+    XpRuntime::standalone = true;
+    assert(PanelCommand(XpCompat::Rundll,network) == std::string(verb)+XpCompat::Connections);
+    assert(PanelCommand(XpCompat::Rundll,(std::string(network)+".exe").c_str()).empty());
+    assert(PanelCommand(XpCompat::Rundll,R"(rundll32 shell32.dll,Control_RunDLL C:\Tools\ncpa.cpl)").empty());
+    XpRuntime::standalone = false;
     XpDisplay::available = true;
     assert(PanelCommand(XpCompat::Rundll,"rundll32 shell32.dll,Control_RunDLL desk.cpl") ==
            std::string(verb) + R"(C:\WINDOWS\system32\desk.cpl)");

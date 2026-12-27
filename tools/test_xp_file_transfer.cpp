@@ -1,10 +1,46 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "xp_file_transfer.h"
+#include "volume.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
 
+// The file has no read-only attribute. The medium itself is sealed.
+// None of the provider's mutating entry points should ever be reached.
+struct Disc : Volume::Backend {
+    bool Find(const char *path, Volume::Entry &out) override {
+        if (std::strcmp(path,"D:\\disc.bin")) return false;
+        std::strcpy(out.name,"disc.bin");
+        out.attributes = 32;
+        out.size = 4;
+        return true;
+    }
+    bool Child(const char *, unsigned index, Volume::Entry &out) override {
+        return !index && Find("D:\\disc.bin",out);
+    }
+    unsigned Read(const char *, unsigned off, void *p, unsigned size, unsigned &done) override {
+        done = off >= 4 ? 0 : size < 4-off ? size : 4-off;
+        if (done) std::memcpy(p,&"disc"[off],done);
+        return 0;
+    }
+    unsigned Write(const char *,unsigned,const void *,unsigned,unsigned &) override { assert(false); }
+    unsigned Resize(const char *,unsigned) override { assert(false); }
+    unsigned Create(const char *,unsigned,bool,Volume::Entry &) override { assert(false); }
+    unsigned Remove(const char *,bool,bool) override { assert(false); }
+    unsigned Rename(const char *,const char *) override { assert(false); }
+    unsigned SetAttributes(const char *,unsigned) override { assert(false); }
+    unsigned SetTimes(const char *,const Files::TimeStamp *) override { assert(false); }
+    void Space(unsigned long long &total,unsigned long long &free) override { total=4; free=0; }
+    const char *Label() override { return "Test"; }
+    bool SetLabel(const char *) override { assert(false); }
+    unsigned Serial() override { return 1; }
+    void Flush() override {}
+    const char *Description() const override { return "Test disc"; }
+};
+
 int main() {
+    Disc disc;
+    Volume::Mount('D',&disc,Volume::Cdrom,false);
     Files::Store drive;
     Files::Session fs(drive);
     assert(!drive.MakeDirectory("C:\\My Documents"));
@@ -35,6 +71,13 @@ int main() {
                 return calls==interrupt ? response : 0u;
             });
     };
+    assert(copy("D:\\copy.bin",true)==19 && !calls && missing("D:\\copy.bin"));
+    unsigned sealed = 0;
+    assert(fs.OpenForDelete("D:\\disc.bin",0,3,false,sealed)==19);
+    assert(drive.Remove("D:\\disc.bin",false)==19);
+    assert(!XpTransfer::Copy(fs,"D:\\disc.bin","C:\\from-disc.bin",true,
+        [](unsigned,unsigned,unsigned,unsigned,unsigned) { return 0u; }));
+    assert(match("D:\\disc.bin","disc",4) && match("C:\\from-disc.bin","disc",4));
     assert(copy(src,false)==80 && !calls);
     assert(copy(target,true,1)==1235 && missing(target));
     assert(copy(target,true,2)==1235 && missing(target));
@@ -75,6 +118,11 @@ int main() {
     assert(!fs.Close(other) && missing(src));
     const char dir[] = "C:\\Disposable";
     assert(!drive.MakeDirectory(dir));
+    const char child[] = "C:\\Disposable\\child.bin";
+    assert(!drive.Seed(child,bytes,sizeof bytes));
+    assert(!fs.OpenForDelete(dir,0,3,true,file));
+    assert(fs.SetDisposition(file,true)==145 && !fs.Close(file));
+    assert(match(child,bytes,sizeof bytes) && !drive.Remove(child,false));
     assert(fs.Open(dir,0,3,3,0,file,status)==5 && fs.OpenForDelete(dir,0,3,false,file)==5);
     assert(!fs.OpenForDelete(dir,0,3,true,file));
     assert(!fs.SetDisposition(file,true) && !fs.SetDisposition(file,false));

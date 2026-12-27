@@ -232,39 +232,44 @@
     // export otherwise produces a null call instead of ThemeUI's message.
     API_CASE("GetThemeParseErrorInfo") return 0x80070490;
     API_CASE("GetThemeSysColor") {
-        if (a[0] != XpDisplay::preview || a[1] >= 31) return Api("GetSysColor",a+1);
+        if (a[0]-XpDisplay::preview >= XpLuna::size_count || a[1] >= 31) return Api("GetSysColor",a+1);
         const unsigned c = XpLuna::colors[a[1]];
         return Gdi::RGB(c>>16,c>>8,c);
     }
     API_CASE("CloseThemeFile")
     API_CASE("OpenThemeDataFromFile") {
-        auto *view = DatafileAt(a[0]);
+        // The opaque theme-file handle carries its size in the spare low
+        // bits of the page-aligned datafile mapping (bit zero marks data).
+        const unsigned module = a[0] & ~6u, index = (a[0]>>1)&3;
+        auto *view = index < XpLuna::size_count ? DatafileAt(module) : nullptr;
         const bool close = API_IS(name,"CloseThemeFile");
         if (!view || !Same(view->path,XpDisplay::style)) return close ? 0x80070006 : 0;
-        if (close) return FreeDatafileModule(a[0]) ? 0 : 0x80070006;
+        if (close) return FreeDatafileModule(module) ? 0 : 0x80070006;
         return XpDisplay::luna && XpDisplay::supported_style && view->size == XpDisplay::style_size &&
             !memcmp(view->file,XpDisplay::supported_style,view->size) && !a[1] && !a[2] && !a[3] ?
-            XpDisplay::preview : 0;
+            XpDisplay::preview + index : 0;
     }
     API_CASE("CloseThemeData")
-        return XpDisplay::luna && a[0] == XpDisplay::preview ? 0 : 0x80070006;
+        return XpDisplay::luna && a[0]-XpDisplay::preview < XpLuna::size_count ? 0 : 0x80070006;
     API_CASE("ThemeMetricFromFile") {
-        if (a[0] != XpDisplay::preview) return 0;
+        const unsigned index = a[0]-XpDisplay::preview;
+        if (index >= XpLuna::size_count) return 0;
+        const auto &scale = XpLuna::sizes[index];
         switch (a[1]) {
         case 5: return XpLuna::border;
-        case 2: case 3: return XpLuna::scroll;
-        case 30: return XpLuna::caption_width;
-        case 31: return XpLuna::caption_height;
-        case 52: case 53: return XpLuna::small_caption;
-        case 54: case 55: return XpLuna::menu;
+        case 2: case 3: return scale.scroll;
+        case 30: return scale.caption-2;
+        case 31: return scale.caption;
+        case 52: case 53: return scale.small;
+        case 54: case 55: return scale.menu;
         default: return Api("GetSystemMetrics",a+1);
         }
     }
     API_CASE("GetThemeSysBool")
-        if (a[0] == XpDisplay::preview && a[1] == 1001) return 1; // TMT_FLATMENUS
+        if (a[0]-XpDisplay::preview < XpLuna::size_count && a[1] == 1001) return 1; // TMT_FLATMENUS
         last_error = 120; return 0;
     API_CASE("ThemeFontFromFile") {
-        if (a[0] != XpDisplay::preview || a[1] < 801 || a[1] > 806) return 0x80070057;
+        if (a[0]-XpDisplay::preview >= XpLuna::size_count || a[1] < 801 || a[1] > 806) return 0x80070057;
         const auto &font = XpLuna::fonts[a[1]-801];
         struct {
             int height, width, escapement, orientation;
@@ -273,7 +278,7 @@
             char16_t face[32];
         } f{};
         static_assert(sizeof f == 92,"LOGFONTW");
-        f.height = -Gdi::PointsToPixels(font.points);
+        f.height = -Gdi::PointsToPixels(XpLuna::sizes[a[0]-XpDisplay::preview].points[a[1]-801]);
         f.weight = font.weight;
         f.charset = 1;
         for (unsigned i=0; i<31 && font.face[i]; ++i) f.face[i] = font.face[i];
@@ -298,27 +303,45 @@
             return Gdi::FillRect(dc,&box,Api("GetSysColorBrush",&color));
         };
         Gdi::SetBkMode(dc,Gdi::TRANSPARENT);
-        const unsigned gui = 17; // DEFAULT_GUI_FONT
-        Gdi::SelectObject(dc,Api("GetStockObject",&gui));
-        auto title = [&](unsigned id,int x,int y,unsigned color) {
+        const unsigned index = lunaSize(a[5]);
+        const auto &scale = XpLuna::sizes[index < XpLuna::size_count ? index : XpLuna::active_size];
+        const int caption = int(scale.caption), menu = int(scale.menu);
+        auto font = [&](unsigned role) {
+            const auto &style = XpLuna::fonts[role];
+            if (!write(temp,style.face,unsigned(strlen(style.face))+1)) return 0u;
+            const unsigned args[] = {unsigned(-Gdi::PointsToPixels(scale.points[role])),
+                                     0,0,0,style.weight,0,0,0,1,0,0,0,0,temp};
+            return FontCreateApi("CreateFontA",args);
+        };
+        const unsigned heading = font(0), text = font(2), gui = 17; // DEFAULT_GUI_FONT
+        Gdi::SelectObject(dc,text ? text : Api("GetStockObject",&gui));
+        auto title = [&](unsigned id,Gdi::RECT box,unsigned color,bool center = false) {
             const unsigned load[] = {modules[theme].handle,id,temp,128};
             unsigned n = Api("LoadStringA",load);
             char label[128];
             if (!n || n >= sizeof label || !read(temp,label,n)) return false;
             Gdi::SetTextColor(dc,Api("GetSysColor",&color));
-            return Gdi::TextOutA(dc,x,y,label,int(n));
+            Gdi::SIZE extent = {};
+            if (!Gdi::GetTextExtentPoint32A(dc,label,int(n),&extent)) return false;
+            const int x = center ? (box.left+box.right-extent.cx)/2 : box.left;
+            const int y = (box.top+box.bottom-extent.cy)/2;
+            return Gdi::ExtTextOutA(dc,x,y,4,&box,label,n); // ETO_CLIPPED
         };
         auto frame = [&](int x,int y,int w,int h,unsigned id,bool inactive) {
             const int state = inactive ? 1 : 0;
             const int end = x+w;
-            return fill({x+3,y+24,end-3,y+h-3},15) &&
-                LunaPreviewPart(dc,XpLuna::Caption,{x,y,end,y+25},state) &&
-                LunaPreviewPart(dc,XpLuna::Left,{x,y+25,x+3,y+h-3},state) &&
-                LunaPreviewPart(dc,XpLuna::Right,{end-3,y+25,end,y+h-3},state) &&
+            const int center = y + (caption-19)/2;
+            const unsigned old = heading ? Gdi::SelectObject(dc,heading) : 0;
+            const bool painted = fill({x+3,y+caption-1,end-3,y+h-3},15) &&
+                LunaPreviewPart(dc,XpLuna::Caption,{x,y,end,y+caption},state) &&
+                LunaPreviewPart(dc,XpLuna::Left,{x,y+caption,x+3,y+h-3},state) &&
+                LunaPreviewPart(dc,XpLuna::Right,{end-3,y+caption,end,y+h-3},state) &&
                 LunaPreviewPart(dc,XpLuna::Bottom,{x,y+h-3,end,y+h},state) &&
-                LunaPreviewPart(dc,XpLuna::CloseButton,{end-23,y+3,end-4,y+22},state*4) &&
-                LunaPreviewPart(dc,XpLuna::Close,{end-20,y+6,end-7,y+19},state*4) &&
-                title(id,x+8,y+6,inactive ? 19 : 9);
+                LunaPreviewPart(dc,XpLuna::CloseButton,{end-23,center,end-4,center+19},state*4) &&
+                LunaPreviewPart(dc,XpLuna::Close,{end-20,center+3,end-7,center+16},state*4) &&
+                title(id,{x+8,y,end-25,y+caption},inactive ? 19 : 9);
+            if (old) Gdi::SelectObject(dc,old);
+            return painted;
         };
         const int w = r.right-r.left, h = r.bottom-r.top;
         const bool desktop = (a[1] & 7) == 2;
@@ -342,20 +365,30 @@
             }
             if (from) Gdi::DeleteDC(from);
         }
-        const int x = r.left+(desktop ? 0 : 22), y = r.top+(desktop ? 0 : 34);
-        const int width = desktop ? w : w-42, height = desktop ? h : h-45;
+        const int x = r.left+(desktop ? 0 : 22), y = r.top+(desktop ? 0 : caption+6);
+        const int width = desktop ? w : w-42, height = desktop ? h : h-caption-17;
+        const int bar = y+caption;
         bool ok = !(a[1]&1) || frame(r.left+7,r.top+5,w-46,h-46,1451,true);
         if (ok && (a[1]&2))
-            ok = frame(x,y,width,height,1450,false) && title(1454,x+8,y+28,7) &&
-                 fill({x+69,y+26,x+129,y+44},13) && title(1456,x+75,y+28,14) &&
-                 fill({x+5,y+46,x+width-5,y+height-5},5) && title(1460,x+10,y+49,8);
+            ok = frame(x,y,width,height,1450,false) && title(1454,{x+8,bar,x+68,bar+menu},7) &&
+                 fill({x+69,bar+1,x+145,bar+menu},13) && title(1456,{x+69,bar,x+145,bar+menu},14,true) &&
+                 fill({x+5,bar+menu+2,x+width-5,y+height-5},5) &&
+                 title(1460,{x+10,bar+menu+2,x+width-5,bar+2*menu+2},8);
         if (ok && (a[1]&4)) {
-            const int left = r.right-178, top = r.bottom-90;
-            ok = frame(left,top,168,88,1457,false) && title(1461,left+12,top+31,18) &&
-                 LunaPreviewPart(dc,XpLuna::Button,{left+49,top+53,left+119,top+76}) &&
-                 title(1458,left+75,top+58,18);
+            // Keep the active caption visible and fit the message box
+            // between it and the lower edge, including at Extra Large.
+            const int right = r.right-10, bottom = r.bottom-2;
+            const int message = 168+2*(caption-25);
+            const int left = right-message, center = (left+right)/2;
+            const int top = bottom-caption-63 < bar+2 ? bar+2 : bottom-caption-63;
+            const Gdi::RECT button = {center-35,bottom-27,center+35,bottom-4};
+            ok = frame(left,top,message,bottom-top,1457,false) &&
+                 title(1461,{left+12,top+caption,right-5,button.top},18) &&
+                 LunaPreviewPart(dc,XpLuna::Button,button) && title(1458,button,18,true);
         }
         Gdi::RestoreDC(dc,saved);
+        if (heading) Api("DeleteObject",&heading);
+        if (text) Api("DeleteObject",&text);
         Free(temp);
         return ok && (a[1]&7) ? 0 : 0x80004005;
     }
@@ -374,10 +407,15 @@
         auto out = [&](unsigned slot, const auto &text) {
             return !a[slot] || (a[slot+1] >= sizeof text / 2 && write(a[slot],text,sizeof text));
         };
+        auto writeSize = [&](unsigned slot, unsigned index) {
+            if (index == 1) return out(slot,u"LargeFonts");
+            if (index == 2) return out(slot,u"ExtraLargeFonts");
+            return out(slot,size);
+        };
         // Explorer can query the loaded style on an XP-only drive even
         // when the property sheet provider is unavailable.
         if (API_IS(name,"GetCurrentThemeName"))
-            return !XpLuna::enabled ? missing : out(0,style) && out(2,color) && out(4,size) ? 0 : small;
+            return !XpLuna::enabled ? missing : out(0,style) && out(2,color) && writeSize(4,XpLuna::active_size) ? 0 : small;
         if (!XpDisplay::luna) return missing;
         auto supported = [&] {
             if (!XpDisplay::supported_style || !matches(a[0],style)) return false;
@@ -390,25 +428,30 @@
         };
         if (API_IS(name,"ThemeApplyOptions")) return supported() ? 0 : 0x80004001;
         if (API_IS(name,"OpenThemeFile")) {
+            const unsigned index = lunaSize(a[2]);
             if (a[4] || !matches(a[0],style) || (a[1] && !matches(a[1],color)) ||
-                (a[2] && !matches(a[2],size))) return 0x80070057;
+                index >= XpLuna::size_count) return 0x80070057;
             const unsigned module = LoadDatafileModule(XpDisplay::style);
             if (!module) return missing;
-            if (write(a[3],&module,4)) return 0;
+            const unsigned handle = module | (index<<1);
+            if (write(a[3],&handle,4)) return 0;
             FreeDatafileModule(module);
             return 0x80004003;
         }
         if (API_IS(name,"SetSystemVisualStyle")) {
             const bool luna = a[0] != 0;
+            const unsigned index = lunaSize(a[2]);
             if (!sheet || sheet->app != this || a[3] || (!luna && (a[1] || a[2])) ||
-                (a[1] && !matches(a[1],color)) || (a[2] && !matches(a[2],size))) return 0x80070057;
+                (a[1] && !matches(a[1],color)) || index >= XpLuna::size_count) return 0x80070057;
             if (luna && !supported()) return 0x80004001;
             auto &reg = Registry::System();
             unsigned key = 0;
             bool created = false;
+            const char *selected = XpLuna::sizes[index].name;
             if (!Registry::Attached() || reg.Open(reg.roots[1],XpDisplay::manager,true,key,created) ||
+                (luna && XpRuntime::standalone && reg.Set(key,"SizeName",1,selected,unsigned(strlen(selected))+1)) ||
                 reg.Set(key,"ThemeActive",1,luna ? "1" : "0",2) || !Registry::Flush()) return 0x80070005;
-            sheet->restart = luna != XpLuna::enabled;
+            sheet->restart = luna != XpLuna::enabled || (luna && index != XpLuna::active_size);
             return 0;
         }
         const bool list = API_IS(name,"EnumThemes");
@@ -432,13 +475,19 @@
             if (tmp) Free(tmp);
         } else if (API_IS(name,"GetThemeDocumentationProperty")) {
             ok = matches(a[1],u"DisplayName") && label(5000,a[2],a[3]);
-        } else if (!a[2] && a[3] && virtual_memory.Access(a[3],3*522,true)) {
+        } else if (a[3] && virtual_memory.Access(a[3],3*522,true)) {
             const bool sizes = API_IS(name,"EnumThemeSizes");
-            char16_t empty[3*261] = {};
-            ok = (!a[1] || (sizes ? matches(a[1],color) : matches(a[1],size))) &&
-                 write(a[3],empty,sizeof empty) &&
-                 (sizes ? write(a[3],size,sizeof size) : write(a[3],color,sizeof color)) &&
-                 label(sizes ? 3000 : 1000,a[3]+522,261) && label(sizes ? 4000 : 2000,a[3]+1044,261);
+            const unsigned count = sizes && XpRuntime::standalone ? XpLuna::size_count : 1;
+            char16_t entry[3*261] = {};
+            if (a[2] < count && (!a[1] || (sizes ? matches(a[1],color) : lunaSize(a[1]) < XpLuna::size_count))) {
+                if (sizes) {
+                    const char *name = XpLuna::sizes[a[2]].name;
+                    for (unsigned i=0; name[i]; ++i) entry[i] = name[i];
+                } else memcpy(entry,color,sizeof color);
+                ok = write(a[3],entry,sizeof entry) &&
+                     label(sizes ? 3000+a[2] : 1000,a[3]+522,261) &&
+                     label(sizes ? 4000+a[2] : 2000,a[3]+1044,261);
+            }
         }
         FreeDatafileModule(module);
         return ok ? 0 : missing;

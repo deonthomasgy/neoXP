@@ -254,6 +254,17 @@ int main(int argc, char **argv) {
                         str(src / 'system_tree.cpp'), str(src / 'volume.cpp'), '-o', str(test)], check=True)
         subprocess.run([test], check=True)
 
+    def test_xp_selected_font(self):
+        test = self.work / 'test_xp_gdi'
+        src = TOOLS.parent / 'src'
+        sources = ('gdi', 'gdi_font_catalog', 'gdi_truetype', 'dibeng', 'dib_text', 'win98_rect')
+        # Omit unused driver entry points. This fixture only needs raster fonts.
+        strip = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
+        subprocess.run(['c++', '-std=c++17', '-DNEO98_RUNTIME_CONTENT', '-ffunction-sections',
+                        '-fdata-sections', strip, '-I', src, TOOLS / 'test_xp_gdi.cpp',
+                        *(src / (name + '.cpp') for name in sources), '-o', test], check=True)
+        subprocess.run([test], check=True)
+
     def test_native_unicode(self):
         test = self.work / 'test_xp_unicode'
         subprocess.run(['c++', '-std=c++17', '-I', str(TOOLS.parent / 'src'),
@@ -278,6 +289,13 @@ int main(int argc, char **argv) {
         test = self.work / 'test_xp_luna'
         subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
                         '-I', str(TOOLS.parent / 'src'), str(TOOLS / 'test_xp_luna.cpp'),
+                        '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
+    def test_xp_session(self):
+        test = self.work / 'test_xp_session'
+        subprocess.run(['c++', '-std=c++17',
+                        '-I', str(TOOLS.parent / 'src'), str(TOOLS / 'test_xp_session.cpp'),
                         '-o', str(test)], check=True)
         subprocess.run([test], check=True)
 

@@ -4,12 +4,15 @@
 #include <strings.h>
 #include <string>
 #include "xp_display.h"
+#include "xp_runtime.h"
 
 namespace XpCompat
 {
 inline constexpr char Rundll[] = "C:\\WINDOWS\\system32\\rundll32.exe";
 inline constexpr char Verifier[] = "C:\\WINDOWS\\system32\\verclsid.exe";
+inline constexpr char Connections[] = "C:\\WINDOWS\\system32\\ncpa.cpl";
 inline constexpr char Control[] = "C:\\WINDOWS\\system32\\control.exe";
+inline constexpr char TimeDate[] = "C:\\WINDOWS\\system32\\timedate.cpl";
 inline constexpr char Winver[] = "C:\\WINDOWS\\system32\\winver.exe";
 inline constexpr char Pinball[] = "C:\\Program Files\\Windows NT\\Pinball\\PINBALL.EXE";
 
@@ -67,7 +70,11 @@ inline std::string PanelCommand(const char *exe, const char *line)
     else if (verb != shell && !strncasecmp(p,system,sizeof system-1)) p += sizeof system-1;
     constexpr char panel[] = "sysdm.cpl";
     constexpr char display[] = "desk.cpl";
-    const char *end = !strncasecmp(p,panel,sizeof panel-1) ? p + sizeof panel-1 :
+    constexpr char connections[] = "ncpa.cpl";
+    constexpr char clock[] = "timedate.cpl";
+    const char *end = XpRuntime::standalone && !strncasecmp(p,clock,sizeof clock-1) ? p + sizeof clock-1 :
+                      XpRuntime::standalone && !strncasecmp(p,connections,sizeof connections-1) ? p + sizeof connections-1 :
+                      !strncasecmp(p,panel,sizeof panel-1) ? p + sizeof panel-1 :
                       XpDisplay::available && !strncasecmp(p,display,sizeof display-1) ? p + sizeof display-1 : nullptr;
     if (!end) return {};
     if (quoted && *end++ != '"') return {};

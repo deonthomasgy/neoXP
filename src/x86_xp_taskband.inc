@@ -7,7 +7,14 @@
         char host[64] = {};
         User::GetClassName(a[0], host, sizeof host);
         if (XpRuntime::standalone && !strcmp(host,"SHELLDLL_DefView") &&
-            XpLuna::Class(User::Parent(a[0]),"CabinetWClass")) return XpExplorerApi("XpFolderNotify",a);
+            (XpLuna::Class(User::Parent(a[0]),"CabinetWClass") ||
+             XpLuna::Class(User::Parent(a[0]),"ExploreWClass"))) {
+            unsigned header[3]{};
+            if (a[3] && virtual_memory.Access(a[3],sizeof header,false) && Read(a[3],header,sizeof header) &&
+                (int(header[2])==-109 || int(header[2])==-111) && User::Parent(header[0])==a[0] &&
+                XpLuna::Class(header[0],"SysListView32")) return XpExplorerApi("XPDesktopDrag",a);
+            if (XpLuna::Class(User::Parent(a[0]),"CabinetWClass")) return XpExplorerApi("XpFolderNotify",a);
+        }
         auto unsupported = [&]() {
             // Keep an unavailable namespace command out of the partial XP
             // shell-extension path. Other desktop operations stay live.

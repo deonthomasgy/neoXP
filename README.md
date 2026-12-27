@@ -86,7 +86,10 @@ Explorer loads XP's own `shell32.dll`, `shlwapi.dll`, `comctl32.dll`, `browseui.
 - Choose **Start → Search** to find a file by name or wildcard on C. Open a text file from the results in XP Notepad and reopen it from **My Recent Documents**. **Help and Support** opens the offline lessons from the installed Windows XP Tour.
 - Open **Start → Control Panel** or **Printers and Faxes**. The printer folder opens without a running print spooler. Printing is unavailable.
 - Right-click **My Computer → Properties** to check the XP edition, service pack and virtual hardware.
-- Right-click the desktop and select **Properties**. Choose **Desktop** to preview a wallpaper such as **Autumn** and click **OK**. XP's installed image libraries handle JPEG wallpapers. Choose **Settings** to change the resolution and confirm the change to keep it.
+- Right-click the desktop and select **Properties**. Use **Desktop** to change the wallpaper and its position, or **Appearance** to change Luna's font size. Use **Settings → Advanced** for DPI. Quit and reopen neoXP after a DPI change.
+- Choose **Settings** in Display Properties to change resolution. Confirm the new size within 15 seconds to keep it. Otherwise XP restores the old size.
+- Use **Alt+Tab** to switch tasks. Press **Esc** while holding Alt to cancel. Double-click the tray clock to open Date and Time.
+- Use **Start → Turn Off Computer** for guest shutdown or restart. If Notepad asks to save a document, **Cancel** keeps the session open.
 
 All Programs lists the installed shortcuts, including programs that cannot run yet. Run lets you correct a command after a failed launch. My Pictures supports JPEG, PNG and BMP thumbnails. Tiles currently use large icons. Several Control Panel items, networking and some desktop commands remain incomplete. Save your work and quit neoXP with **Command–Q**.
 
@@ -149,7 +152,10 @@ python3 tools/test_neoxp_folders.py
 python3 tools/test_neoxp_start.py
 python3 tools/test_neoxp_transfer.py
 python3 tools/test_neoxp_files.py
+python3 tools/test_neoxp_settings.py
 python3 tools/test_neoxp_display.py
+python3 tools/test_neoxp_session.py
+python3 tools/test_neoxp_integration.py
 python3 tools/test_neoxp_apps.py --xp-only --root "$HOME/neoXP-standalone"
 python3 tools/test_neoxp_sc.py --root "$HOME/neoXP-standalone"
 python3 tools/test_xp_scm_host.py --root "$HOME/neoXP-standalone"

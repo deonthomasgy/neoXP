@@ -28,7 +28,21 @@ struct Application::ShellControlEnvironment {
  unsigned Integer(unsigned p){return app.CommonControlApi(357,&p);}
  int Compare(unsigned a,unsigned b){unsigned v[]={a,b};return int(app.Api("lstrcmpiA",v));}
  int CompareExact(unsigned a,unsigned b){unsigned v[]={a,b};return int(app.Api("lstrcmpA",v));}
- unsigned Applet(unsigned legacy,unsigned,unsigned proc,unsigned h,unsigned m,unsigned a,unsigned b){if(legacy){app.Fail("Control_RunDLL requires unavailable Win16 CPL thunk");return 0;}if(app.state==Failed||app.state==Exited)return 0;unsigned args[]={h,m,a,b};return app.Call(proc,args,4);}
+ unsigned Applet(unsigned legacy,unsigned module,unsigned proc,unsigned h,unsigned m,unsigned a,unsigned b){
+  if(legacy){app.Fail("Control_RunDLL requires unavailable Win16 CPL thunk");return 0;}
+  if(app.state==Failed||app.state==Exited)return 0;
+  // XP's NCPA is a launcher for the Network Connections namespace. The
+  // standalone guest has no NT connection manager or NETSHELL provider.
+  // Keep the applet's inquiry and cleanup, and explain the missing service
+  // on activation instead of silently discarding its failed namespace open.
+  if(XpRuntime::standalone && m==5 && module && app.ModuleIndex(module)!=ModuleCapacity &&
+     app.ModuleIndex(module)==app.FindModule(XpCompat::Connections)){
+   app.MessageBox(h,"The Windows XP Network Connections service is unavailable in neoXP.",
+                  "Network Connections",0x40);
+   return 0;
+  }
+  unsigned args[]={h,m,a,b};return app.Call(proc,args,4);
+ }
  unsigned Procedure(unsigned legacy,unsigned module){if(legacy){app.last_error=50;return 0;}unsigned p=Literal(3,"CPlApplet"),a[]={module,p};return app.ModuleApi("GetProcAddress",a);}
  unsigned LoadIcon(unsigned module,unsigned id){unsigned a[]={module,id,1,0,0,0x40};return app.ImageApi("LoadImageA",a);}
  void DestroyIcon(unsigned icon){app.ImageApi("DestroyIcon",&icon);}

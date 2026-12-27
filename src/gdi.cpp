@@ -174,6 +174,7 @@ struct Object {
     Context *context = nullptr;
     bool private_default = false;
     bool protected_stock_brush = false;
+    bool delete_font_on_release = false;
     // Original GDI object header: the owner WORD at object+0xc and the private
     // bit 0x2000 of the signature WORD at object+2. See win98_gdi_owner.h.
     unsigned task_owner = 0;
@@ -312,6 +313,10 @@ void Release(unsigned handle, Kind kind)
 {
     Object *o = Find(handle, kind);
     if(kind==PenObject||kind==PaletteObject)o->references=Win98PenLine::RemoveReference(o->references*4)/4;else --o->references;
+    if (!o->references && o->delete_font_on_release) {
+        Free(handle);
+        return;
+    }
     if (!o->references) o->owner = 0;
     if (o->original_bitmap) bitmap_store.References(o->original_bitmap, o->references);
 }
@@ -1799,6 +1804,18 @@ HGDIOBJ SelectObject(HDC handle, HGDIOBJ object)
     const unsigned previous = selected;
     Retain(object, kind, handle); Release(previous, kind); selected = object;
     return kind == BitmapObject ? PublicBitmap(previous) : previous;
+}
+
+// XP Explorer deletes a cabinet font before its last two DCs let go of
+// it. A saved DC state holds a reference too. Keep the font drawable until
+// Release drops the last one, without changing the 9x DeleteObject result.
+bool DeferFontDeletion(HFONT handle)
+{
+    auto *font = Find(handle, FontObject);
+    if (!font || !font->references || font->private_default || font->object_private)
+        return false;
+    font->delete_font_on_release = true;
+    return true;
 }
 
 bool DeleteObject(HGDIOBJ handle)

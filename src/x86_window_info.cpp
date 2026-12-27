@@ -216,10 +216,8 @@ unsigned Application::WindowInfoApi(ApiName name, const unsigned *a)
                               User::PointerShape(), unsigned(p.x), unsigned(p.y)};
         return Store(a[0], record, sizeof record) ? 1 : 0;
     }
-    // USER answers only while USER's own Alt+Tab window is up, and
-    // only for that window. NEO98 has no Alt+Tab switcher, so the state flag
-    // at USER's data 248h is always zero and the query always fails, which is
-    // the answer Win98 gives whenever the switcher is not on the screen.
+    // USER answers only for its own Alt+Tab window. The standalone XP
+    // chooser draws on the published desktop and has no guest HWND.
     API_CASE("GetAltTabInfo") return 0;
     // USER. The windows of one thread's input state.
     API_CASE("GetGUIThreadInfo")

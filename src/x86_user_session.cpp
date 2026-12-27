@@ -6,6 +6,7 @@
 #include "win98_broadcast.h"
 #include "win98_display_reposition.h"
 #include "user_settings.h"
+#include "xp_tasks.h"
 #include <stdlib.h>
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
@@ -521,6 +522,16 @@ unsigned Application::SessionBroadcast(unsigned message, unsigned wp, unsigned l
         // messages. A plain Send waits forever there and leaves shutdown
         // behind its already dismissed dialog. Keep explicit vetoes, but
         // bound delivery to another queue through the existing timeout path.
+        // Avoid entering the same application recursively while it is
+        // already asking to save or cancel a document.
+        const bool document = XpRuntime::standalone && query && User::IsVisible(windows[i]) &&
+                              !XpTasks::ShellWindow(windows[i]) && !User::Owner(windows[i]);
+        if (document) {
+            if (const auto prompt = XpTasks::Modal(windows[i])) {
+                RequestForeground(prompt);
+                return 0;
+            }
+        }
         bool completed = true;
         unsigned result = 0;
         if (User::WindowProcess(windows[i]) && User::WindowProcess(windows[i]) != process_id)
@@ -539,6 +550,8 @@ unsigned Application::SessionBroadcast(unsigned message, unsigned wp, unsigned l
                 snprintf(text, sizeof text, "Session end skips unresponsive hwnd=%x class=%s", windows[i], klass);
                 log(text);
             }
+            // Lack of a reply is not consent to discard a visible document.
+            if (document && User::IsWindow(windows[i])) return 0;
             continue;
         }
         if (query && !result)
@@ -550,6 +563,7 @@ unsigned Application::SessionBroadcast(unsigned message, unsigned wp, unsigned l
                          User::WindowProcess(windows[i]));
                 log(text);
             }
+            if (XpRuntime::standalone && User::IsVisible(windows[i])) RequestForeground(windows[i]);
             return 0;
         }
     }
@@ -604,9 +618,11 @@ unsigned Application::EndSession(unsigned flags, unsigned code)
         return 0;
     if (!agreed)
     {
-        // Windows 98 clears the flag again and Windows 98 returns the zero.
+        // XP's ExitWindowsEx reports whether the request was initiated.
+        // A later application veto cancels the session end. Reporting a
+        // failed request makes the XP shell show a permission error.
         session_ending = false;
-        return 0;
+        return XpRuntime::standalone ? 1 : 0;
     }
     // pushes the code to KERNEL ExitKernel and never returns.
     session_end_hook(session_end_context, *this, flags, code);
@@ -827,7 +843,8 @@ void Application::RequestWindowSize(unsigned hwnd, int width, int height)
 }
 bool Application::HostRequestPending() {
     for (const auto &request : host_sizes) if (request.hwnd) return true;
-    return host_display_pending || host_foreground || host_return || host_work_pending;
+    return host_display_pending || host_foreground || host_return || host_work_pending ||
+           XpTasks::quit == XpTasks::Quit::Requested;
 }
 void Application::SetHostWorkArea(bool whole)
 {
@@ -890,6 +907,7 @@ void Application::HostActivation(bool active)
     const unsigned queue = User::ForegroundQueue();
     if (!active)
     {
+        if (XpTasks::selection) User::SelectXpTask(0);
         host_return = false;
         if (!queue) return;
         host_left = User::GetForegroundWindow();
@@ -902,6 +920,20 @@ void Application::HostActivation(bool active)
 }
 void Application::ServeHostRequests()
 {
+    if (XpTasks::quit == XpTasks::Quit::Requested && !session_ending) {
+        // Host Quit is silent. Keep it separate from ExitWindowsEx and
+        // never relaunch the guest in response to the host's close button.
+        XpTasks::quit = XpTasks::Quit::Querying;
+        session_ending = true;
+        const auto agreed = SessionBroadcast(0x11,0,0,true);
+        if (agreed) XpTasks::quit = XpTasks::Quit::Accepted;
+        SessionBroadcast(0x16,agreed,0,false);
+        if (!agreed) {
+            XpTasks::quit = XpTasks::Quit::Idle;
+            session_ending = false;
+        }
+        if (state == Failed || state == Exited || agreed) return;
+    }
     if (host_desktop_pending) ServeHostDesktopIcons();
     for (auto &pending : host_sizes) if (pending.hwnd) {
         const auto request = pending; pending = {};

@@ -39,7 +39,8 @@ def hive_digests(drive):
 
 def run(host, machine, app, steps, document=None, *, expect_exit=False, command_line=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith(('NEO98_', 'NEOXP_'))}
-    env.update(SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
+    env.update(HOME=str(machine), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
+               NEO98_HOST_PASTEBOARD='unique',
                NEO98_SETTINGS_DIR=str(machine / 'settings'), NEO98_LOG_DIR=str(machine / 'logs'),
                NEO98_HOST_INPUT=';'.join(steps), NEO98_HOST_DEADLINE='30')
     standalone = (machine / 'C/.neoxp-standalone').is_file()
@@ -55,7 +56,7 @@ def run(host, machine, app, steps, document=None, *, expect_exit=False, command_
     finished = ('NEO98 HOST exited code=0 ' in log and 'menu-script quit' not in log
                 if expect_exit else 'menu-script quit ok' in log)
     if (result.returncode or f'drive C: {machine}/C' not in log or not finished
-            or 'FAULT BOX' in log or 'CRASHREPORT' in log):
+            or 'FAULT BOX' in log or 'CRASHREPORT' in log or 'NEO98 HOST deadline' in log):
         raise RuntimeError(f'Native app test failed for {app}, exit code {result.returncode}')
     if standalone and ('neoXP XP-only data loaded' not in log or 'registry starts from XP SYSTEM and SOFTWARE' not in log
                        or 'DLL dependency load failed' in log or (machine / 'Runtime').exists()):
@@ -127,7 +128,7 @@ def exercise(root, host, standalone=False):
                 '0:wait=Notepad', '0.4:type=Hello neoXP', '0.7:keydown=12', '0.8:key=56',
                 '0.9:keyup=12', '1.2:key=53', '1.6:tops=2', '2:rclick=50,60@Notepad',
                 '2.6:key=1b', '3:keydown=12', '3.1:key=56', '3.2:keyup=12',
-                '3.5:key=53', '3.9:tops=2', '4.3:menu=quit'])
+                '3.5:key=53', '3.9:tops=2', '4.3:menu=quit', '5:button=No'])
             status = re.findall(r'NEO98 HOST child .*visible=([01]) .*class=msctls_statusbar32\b', log)
             if status != ['1', '0']:
                 raise AssertionError('Notepad failed to show and hide its XP status bar')
@@ -169,9 +170,12 @@ def exercise(root, host, standalone=False):
 
         for data in (b'x' * 70000, '\ufeff\u4e16\u754c'.encode('utf-16-le')):
             note.write_bytes(data)
+            # Dismiss the protection warning, then cancel its Save As dialog
+            # before asking the host to quit. Both are modal in XP Notepad.
             log = run(host, machine, NOTEPAD, [
                 '0:wait=Notepad|npcheck.txt - Notepad', '0.6:tops=2', '1:type=xyz',
-                '1.4:keydown=a2', '1.5:key=53', '1.6:keyup=a2', '2.3:key=1b', '3:menu=quit'], note.name)
+                '1.4:keydown=a2', '1.5:key=53', '1.6:keyup=a2', '2.3:button=OK',
+                '3.4:button=Cancel', '4.5:menu=quit', '5.8:button=No'], note.name)
             if 'neoXP cannot display this file' not in log or note.read_bytes() != data:
                 raise AssertionError('Unsupported document was not protected from edits')
         if standalone:

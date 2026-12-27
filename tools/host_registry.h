@@ -12,7 +12,7 @@
 #include "host_xp_registry.h"
 #include "../src/files.h"
 #include "../src/registry.h"
-#include "../src/xp_luna.h"
+#include "../src/xp_luna_sizes.h"
 #include "../src/win98_version_info.h"
 #include <cstdio>
 #include <cstring>
@@ -115,15 +115,19 @@ inline bool Start(FILE *output = stdout, bool xp_profile = false, bool xp_only =
     const unsigned error = Registry::SystemInitializationError();
     XpDisplay::available = !error && store.start.source == 2 && nt.display;
     XpDisplay::luna = XpDisplay::available && XpLuna::enabled && XpDisplay::supported_style;
+    XpLuna::active_size = 0;
     if (XpDisplay::luna) {
         auto &reg = Registry::System();
         unsigned key = 0;
         bool created = false;
         const Registry::Value *value = nullptr;
-        if (!reg.Open(reg.roots[1],XpDisplay::manager,false,key,created) &&
-            !reg.Query(key,"ThemeActive",value) && value && value->type == 1 && value->data &&
-            value->size == 2 && value->data[0] == '0' && !value->data[1])
-            XpLuna::enabled = XpLuna::start_panel = false;
+        if (!reg.Open(reg.roots[1],XpDisplay::manager,false,key,created)) {
+            if (!reg.Query(key,"ThemeActive",value) && value && value->type == 1 && value->data &&
+                value->size == 2 && value->data[0] == '0' && !value->data[1])
+                XpLuna::enabled = XpLuna::start_panel = false;
+            else if (xp_only && !reg.Query(key,"SizeName",value) && value && value->type == 1)
+                XpLuna::active_size = XpLuna::SavedSize(value->data,value->size);
+        }
     }
     if (xp_profile)
         fprintf(output,"neoXP visual style: %s\n",XpLuna::enabled ? "Windows XP (Luna Blue)" : "Classic");

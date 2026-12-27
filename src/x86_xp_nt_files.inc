@@ -39,7 +39,9 @@
         const unsigned args[] = {a[0] ? a[0] : HeapApi("GetProcessHeap",a),a[1],a[2]};
         return HeapApi("HeapFree",args);
     }
-    API_CASE("NtClose") return files.Close(a[0]) ? 0xc0000008u : 0;
+    API_CASE("NtClose")
+        if (a[0] == clockToken && XpRuntime::standalone && FindModule(XpCompat::TimeDate) != ModuleCapacity) return 0;
+        return files.Close(a[0]) ? 0xc0000008u : 0;
     API_CASE("NtOpenFile")
     API_CASE("NtCreateFile") {
         constexpr unsigned badName = 0xc0000033, unsupported = 0xc00000bb;
@@ -102,6 +104,7 @@
         case 8: status = 0xc0000017; break;
         case 19: status = 0xc00000a2; break;
         case 32: status = 0xc0000043; break;
+        case 145: status = 0xc0000101; break; // STATUS_DIRECTORY_NOT_EMPTY
         default: status = 0xc0000022; break;
         }
         const unsigned io[2] = {status,0};

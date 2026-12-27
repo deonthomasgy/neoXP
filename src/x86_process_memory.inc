@@ -49,6 +49,25 @@ void Application::DescribeProcessor(const unsigned *words)
     describe("VendorIdentifier", text, size);
     if (!xp_compatibility) return;
 
+    if (XpRuntime::standalone) {
+        // XP SYSDM can use the registry Identifier without Win32_Processor
+        // (WMI). The extended FEX brand describes the host ARM processor,
+        // and the applet suppresses that name when WMI is absent. Report
+        // the family, model and stepping of the virtual x86 CPU instead.
+        const unsigned family = (cpu_signature >> 8) & 15;
+        const unsigned model = (cpu_signature >> 4) & 15;
+        char identifier[96];
+        snprintf(identifier,sizeof identifier,"x86 Family %u Model %u Stepping %u",
+                 family + (family == 15 ? (cpu_signature >> 20) & 255 : 0),
+                 model + (family == 6 || family == 15 ? (cpu_signature >> 12) & 0xf0 : 0),
+                 cpu_signature & 15);
+        // HKLM\HARDWARE is volatile, including a stale processor brand
+        // from an older profile. Rebuild only the live hardware key.
+        Registry::Unrecorded hardware;
+        store.DeleteValue(key,"ProcessorNameString");
+        describe("Identifier",identifier,unsigned(strlen(identifier))+1);
+        return;
+    }
     // XP's System Properties reads the processor brand from this key.
     // Query the extended CPUID leaves of the same virtual processor, using
     // the temporary page that InitializeCpuDescription still has mapped.

@@ -814,9 +814,14 @@ private:
     // application lifetimes.
     struct XpApartment { unsigned thread, mode, refs, cancellation_depth; };
     struct XpFactory { unsigned id[4], object, context, cookie; };
+    struct XpDropTarget { unsigned window, thread, object; };
+    struct XpPendingDrop { unsigned window, message, stream, keys, x, y; };
     struct XpExplorerObjects {
         XpApartment apartments[64] = {};
         XpFactory factories[32] = {};
+        XpDropTarget targets[64] = {};
+        XpPendingDrop drop = {};
+        unsigned change_message = 0;
         unsigned next_cookie = 1;
     } xp_explorer_objects;
     // An IDataObject is a guest pointer. Only the originating apartment

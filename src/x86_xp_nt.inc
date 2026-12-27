@@ -4,6 +4,8 @@
 #include "xp_nt_version.h"
 #include "xp_about.h"
 #include "xp_display.h"
+#include "xp_font_sizes.h"
+#include "xp_luna_sizes.h"
 #include "xp_luna_draw.h"
 #include "user_settings.h"
 namespace X86
@@ -15,6 +17,13 @@ unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ord
         unsigned argc, ordinal = 0;
     };
     static constexpr Entry display[] = {
+        {"SETUPAPI.DLL", "SetupOpenInfFileW", 4},
+        {"SETUPAPI.DLL", "SetupCloseInfFile", 1},
+        {"SETUPAPI.DLL", "SetupFindFirstLineW", 4},
+        {"SETUPAPI.DLL", "SetupFindNextLine", 2},
+        {"SETUPAPI.DLL", "SetupGetStringFieldW", 5},
+        {"SETUPAPI.DLL", "SetupGetIntField", 3},
+        {"SYSSETUP.DLL", "SetupChangeFontSize", 2},
         {"KERNEL32.DLL", "ProcessIdToSessionId", 2},
         {"KERNEL32.DLL", "GetSystemDefaultUILanguage", 0},
         {"KERNEL32.DLL", "DelayLoadFailureHook", 2},
@@ -158,6 +167,16 @@ unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ord
         if (XpRuntime::standalone && Same(dll,"MSIMG32.DLL")) return lookup(graphics);
         if (unsigned result = lookup(display)) return result;
     }
+    if (XpRuntime::standalone && FindModule(XpCompat::TimeDate) != ModuleCapacity) {
+        static constexpr Entry clock[] = {
+            {"IMM32.DLL","ImmAssociateContext",2},
+            {"NTDLL.DLL","_chkstk",0},
+            {"NTDLL.DLL","_vsnwprintf",0x80000004u},
+            {"NTDLL.DLL","NtOpenProcessToken",3},
+            {"NTDLL.DLL","NtAdjustPrivilegesToken",6},
+        };
+        if (unsigned result = lookup(clock)) return result;
+    }
     return lookup(entries);
 }
 
@@ -170,8 +189,10 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
         bool restart = false;
         bool theme_changed = false;
         unsigned background = 0;
+        std::vector<XpDisplay::FontSize> fonts{};
     };
     static thread_local ModalSheet *sheet = nullptr;
+    constexpr unsigned clockToken = 0x71000013; // guest TIMEDATE.CPL only
     constexpr unsigned NotImplemented = 0xc0000002u, BadAddress = 0xc0000005u, InvalidSid = 0xc0000078u;
     auto read = [&](unsigned address, void *data, unsigned size) {
         return address && virtual_memory.Access(address, size, false) && Read(address, data, size);
@@ -185,6 +206,12 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
         auto upper = [](char16_t ch) { return ch >= 'a' && ch <= 'z' ? ch-32 : int(ch); };
         for (unsigned i=0; i<sizeof text/2; ++i) if (upper(buf[i]) != upper(text[i])) return false;
         return true;
+    };
+    auto lunaSize = [&](unsigned path) {
+        if (!path || matches(path,u"NormalSize")) return 0u;
+        if (XpRuntime::standalone && matches(path,u"LargeFonts")) return 1u;
+        if (XpRuntime::standalone && matches(path,u"ExtraLargeFonts")) return 2u;
+        return ~0u;
     };
     struct UnicodeString {
         unsigned short length, maximum;
@@ -225,7 +252,8 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
         if (!a[0] || !a[1]) return 0;
         char dll[260] = {};
         snprintf(dll,sizeof dll,"%s",ReadString(a[0]));
-        if (Same(dll,"UXTHEME.DLL") || Same(dll,"MSGINA.DLL")) {
+        if (Same(dll,"UXTHEME.DLL") || Same(dll,"MSGINA.DLL") ||
+            (XpRuntime::standalone && (Same(dll,"SETUPAPI.DLL") || Same(dll,"SYSSETUP.DLL")))) {
             const char *function = a[1] <= 0xffff ? nullptr : ReadString(a[1]);
             const unsigned ordinal = function ? 0 : a[1];
             unsigned address = XpNtImport(dll,function,ordinal);
@@ -239,6 +267,7 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
     API_CASE("IsWelcomeScreenEnabled") return 0;
     API_CASE("QueryThemeServices") return XpDisplay::luna ? 1 : 0;
 #include "x86_xp_display.inc"
+#include "x86_xp_fonts.inc"
     API_CASE("ThemeSystemParametersInfoW") {
         if (a[0] == 14 || a[0] == 16 || a[0] == 83 || a[0] == 84)
             return Api("SystemParametersInfoA",a);
@@ -320,6 +349,44 @@ unsigned Application::XpNtApi(ApiName name, const unsigned *a)
     API_CASE("DeactivateActCtx")
     API_CASE("ReleaseActCtx")
     API_CASE("ImmDisableIME") last_error = 120; return 0;
+    API_CASE("ImmAssociateContext") return 0; // No guest input context.
+    API_CASE("_vsnwprintf") return CrtOutputApi("_vsnwprintf",a);
+    API_CASE("_chkstk") {
+        // i386 _chkstk receives the frame size in EAX and returns with
+        // ESP below the reserved frame. Guest stack pages are pre-mapped.
+        const unsigned sp = Register(Reg::Esp), bytes = Register(Reg::Eax);
+        unsigned ip = 0, stack[2] = {};
+        if (!read(Teb()+4,stack,sizeof stack) || sp > ~4u || sp+4 > stack[0] || sp < stack[1] ||
+            bytes > sp+4-stack[1] || !read(sp,&ip,4) ||
+            (bytes && !virtual_memory.Access(sp+4-bytes,bytes,true))) {
+            Fail("Guest stack exhausted in _chkstk");
+            return 0;
+        }
+        auto &thread = threads[current_thread];
+        thread.context_redirect = 1;
+        thread.redirect_eip = ip;
+        thread.redirect_esp = sp+4-bytes;
+        return bytes;
+    }
+    API_CASE("NtOpenProcessToken") {
+        // Only TIMEDATE.CPL asks about this process's virtual clock. The
+        // clock APIs use the offset of this guest profile (x86_time.cpp).
+        if (a[0] != ~0u || a[1] != 0x28) return 0xc0000022u;
+        return write(a[2],&clockToken,4) ? 0 : BadAddress;
+    }
+    API_CASE("NtAdjustPrivilegesToken") {
+        if (a[0] != clockToken) return 0xc0000008u;
+        unsigned requested[4] = {};
+        if (!read(a[2],requested,sizeof requested)) return BadAddress;
+        if (a[1] || requested[0] != 1 || requested[1] != 12 ||
+            requested[2] || (requested[3] & ~2u)) return 0xc0000061u;
+        constexpr unsigned previous[] = {1,12,0,0};
+        constexpr unsigned bytes = sizeof previous;
+        if (a[5] && !write(a[5],&bytes,4)) return BadAddress;
+        if (a[4] && a[3] < bytes) return 0xc0000023u;
+        if (a[4] && !write(a[4],previous,bytes)) return BadAddress;
+        return 0;
+    }
     API_CASE("ImageDirectoryEntryToData") {
         // RUNDLL32 inspects the load configuration of a mapped PE32.
         // Its optional query can have a null base. The 9x IMAGEHLP

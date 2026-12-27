@@ -55,7 +55,7 @@ def run_desktop(host, machine, steps, extra_args=('--desktop', '1024x768'), *, c
         raise RuntimeError('The native host did not open the test profile')
     if r'\WINDOWS\NEO98HW.EXE' in log.upper() or 'class=AutoRunMain' in log:
         raise AssertionError('XP desktop automatically launched the 9x tray helper or a mounted disc')
-    failures = ('FAULT BOX', 'CRASHREPORT', 'NEO98 HOST failed', 'EXCEPTION c0000005',
+    failures = ('FAULT BOX', 'CRASHREPORT', 'NEO98 HOST failed', 'NEO98 HOST deadline', 'EXCEPTION c0000005',
                 'Unimplemented API', 'UNIMPLEMENTED EXPORT')
     if result.returncode or 'menu-script quit ok' not in log or any(s in log for s in failures):
         last = next((line for line in reversed(log.splitlines())

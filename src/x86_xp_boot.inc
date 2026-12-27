@@ -241,11 +241,6 @@
     }
 #include "x86_xp_bind.inc"
 #include "x86_xp_clipboard.inc"
-    API_CASE("RegisterDragDrop")
-        // No OLE data transfer service in this standalone host.
-        return User::IsWindow(a[0]) ? 0x80004001 : 0x80040102;
-    API_CASE("RevokeDragDrop")
-        return User::IsWindow(a[0]) ? 0x80040100 : 0x80040102;
     API_CASE("GetTaskmanWindow") return User::IsWindow(shell_state.taskman)?shell_state.taskman:0;
     API_CASE("SetTaskmanWindow") {
         if(a[0]&&!User::IsWindow(a[0])){last_error=1400;return 0;}
@@ -467,6 +462,7 @@
         }
         return 0;
     }
+    API_CASE("WNetGetUserW")
     API_CASE("WNetGetConnectionW") {
         // The offline machine has no mapped network drives.
         last_error=2250;
