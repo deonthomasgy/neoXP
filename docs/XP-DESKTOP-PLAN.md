@@ -4,7 +4,7 @@ The target is a usable Explorer session on Apple silicon with the installed 32-b
 
 ## Starting point
 
-Build `81b8298` passed the Mac checks for a cold launch, Luna, the startup sound, the two-column Start menu, selected shortcuts, folder activation, System and Display Properties, About Windows and `winver`. A subsequent interactive session stopped in XP SHELL32 after the About dialog closed and the desktop regained focus. The failing action needs a reproducible test. A single successful dialog launch is insufficient.
+Build `81b8298` passed the Mac checks for a cold launch, Luna, the startup sound, the two-column Start menu, selected shortcuts, folder activation, System and Display Properties, About Windows and `winver`. A subsequent interactive session stopped in XP SHELL32 after the About dialog closed and the desktop regained focus. A nonempty clipboard followed by a desktop right-click reproduced the same stop even without opening About.
 
 Existing gaps include desktop items that cannot open, unsupported Start commands, a limited program launcher, missing thumbnails and incomplete file operations. The sections below define the work and the evidence required to close it. An unavailable-command notice can prevent a crash but does not count as a working command.
 
@@ -51,5 +51,11 @@ Start sections 1–3 independently, then integrate shared shell, menu and launch
 **Pass when** the combined session and cold restart finish without guest stops, stale windows, repeated resource growth, altered source hives, unwanted media or legacy libraries. Verify the native binary, state layout, signed app and disk image. Preserve the previous bundle and user journal during replacement. Recheck the normal launch and About Windows on the installed build. Keep guest files, screenshots, raw reports, license details and local paths out of source control.
 
 ## Progress and scope
+
+Run the following commands from the repository root on the Mac with a built app and a separate XP-only drive. The tests capture input and screenshots on an isolated display.
+
+| Section | Verified behavior | Regression command |
+| --- | --- | --- |
+| 1 | XP SHELL32 can query a nonempty clipboard without calling a missing OLE function. About returns focus to My Computer. Closing the folder, dismissing the desktop menu with Escape and reopening it for Display Properties leave one responsive desktop. | `build/analysis-venv/bin/python tools/test_neoxp_desktop_commands.py` |
 
 Record verified behavior, remaining failures and focused test commands here as changes land. Keep desktop integration issues distinct from applications or drivers that need additional NT services. A shell command that depends on missing OS facilities stays open until its behavior is implemented and verified. The native host does not boot an NT kernel.

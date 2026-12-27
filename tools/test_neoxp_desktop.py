@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def run_desktop(host, machine, steps, extra_args=('--desktop', '1024x768'), *, classic=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith(('NEO98_', 'NEOXP_'))}
-    env.update(SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
+    env.update(HOME=str(machine), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
+               NEO98_HOST_PASTEBOARD='unique',
                NEO98_SETTINGS_DIR=str(machine / 'settings'), NEO98_LOG_DIR=str(machine / 'logs'),
                NEO98_HOST_INPUT=';'.join(steps), NEO98_HOST_DEADLINE='55')
     if classic:
@@ -35,10 +36,13 @@ def run_desktop(host, machine, steps, extra_args=('--desktop', '1024x768'), *, c
         raise RuntimeError('The native host did not open the test profile')
     if r'\WINDOWS\NEO98HW.EXE' in log.upper() or 'class=AutoRunMain' in log:
         raise AssertionError('XP desktop automatically launched the 9x tray helper or a mounted disc')
-    if result.returncode or 'menu-script quit ok' not in log or 'FAULT BOX' in log or 'CRASHREPORT' in log:
+    failures = ('FAULT BOX', 'CRASHREPORT', 'NEO98 HOST failed', 'EXCEPTION c0000005',
+                'Unimplemented API', 'UNIMPLEMENTED EXPORT')
+    if result.returncode or 'menu-script quit ok' not in log or any(s in log for s in failures):
         last = next((line for line in reversed(log.splitlines())
                      if line.startswith('NEO98 HOST input ') and len(line) < 120), 'startup')
-        raise RuntimeError(f'Desktop test stopped after {last}, exit code {result.returncode}')
+        action = last.split(' ')[3] if last.startswith('NEO98 HOST input ') else 'startup'
+        raise RuntimeError(f'Desktop test stopped after {action.split("=")[0]}, exit code {result.returncode}')
     return log
 
 

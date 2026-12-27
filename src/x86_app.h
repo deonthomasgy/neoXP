@@ -812,7 +812,7 @@ private:
     // XP's standalone shell hosts the local COM apartments and the shell
     // class factories itself. No guest object or registration crosses
     // application lifetimes.
-    struct XpApartment { unsigned thread, mode, refs; };
+    struct XpApartment { unsigned thread, mode, refs, cancellation_depth; };
     struct XpFactory { unsigned id[4], object, context, cookie; };
     struct XpExplorerObjects {
         XpApartment apartments[64] = {};

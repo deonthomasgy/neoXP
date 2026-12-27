@@ -16,6 +16,32 @@
     }
     // Only in-process COM servers are available on the XP-only desktop.
     API_CASE("CoInitializeSecurity") return 0x80004001; // E_NOTIMPL
+    API_CASE("CoEnableCallCancellation")
+    API_CASE("CoDisableCallCancellation")
+    API_CASE("CoCancelCall") {
+        // SHELL32 brackets its clipboard queries with a cancellable call.
+        // Eligibility nests on the calling thread and expires with its
+        // COM apartment. The timer can query a different thread by ID.
+        const bool cancel = API_IS(name,"CoCancelCall");
+        if (!cancel && a[0]) return 0x80070057; // reserved
+        const unsigned thread = cancel && a[0] ? a[0] : ThreadId();
+        constexpr unsigned disabled = 0x80010140; // CO_E_CANCEL_DISABLED
+        for (auto &entry : xp_explorer_objects.apartments) {
+            if (!entry.refs || entry.thread != thread) continue;
+            auto &depth = entry.cancellation_depth;
+            // No outbound DCOM call or cancel object exists for a direct
+            // in-process invocation. Do not report a successful cancellation.
+            if (cancel) return depth ? 0x80004002 : disabled; // E_NOINTERFACE
+            if (API_IS(name,"CoEnableCallCancellation")) {
+                if (depth == ~0u) return 0x8007000e;
+                ++depth;
+                return 0;
+            }
+            if (!depth) return 0x8000ffff; // E_UNEXPECTED
+            return --depth ? disabled : 0;
+        }
+        return cancel ? 0x80004002 : 0x800401f0; // CO_E_NOTINITIALIZED
+    }
     API_CASE("CoInitializeEx")
     API_CASE("CoUninitialize")
     API_CASE("OleInitialize")
@@ -35,7 +61,7 @@
         const unsigned flags = API_IS(name,"OleInitialize") ? 2 : a[1];
         if (a[0] || (flags & ~14u)) return 0x80070057;
         if (slot->refs && (flags & 2) != slot->mode) return 0x80010106;
-        if (!slot->refs) *slot = {ThreadId(), flags & 2, 1};
+        if (!slot->refs) *slot = {ThreadId(), flags & 2, 1, 0};
         else ++slot->refs;
         return slot->refs > 1;
     }
