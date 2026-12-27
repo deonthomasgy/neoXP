@@ -119,8 +119,15 @@ void software() {
     const char *link = "{00021401-0000-0000-C000-000000000046}";
     auto menu = f.key("ContextMenuHandlers",{f.key(link),f.key("Unrelated")});
     auto ext = f.key("shellex",{f.key("MayChangeDefaultMenu")});
+    auto history = f.key("{53BD6B4E-3780-4693-AFC3-7161C2F3EE9C}",
+        {f.key("InProcServer32",{},{f.string("","%SystemRoot%\\system32\\shdocvw.dll"),
+                                     f.string("ThreadingModel","Apartment")})});
+    auto fileLinks = f.key("shellex",{
+        f.key("{000214F9-0000-0000-C000-000000000046}",{},{f.string("",link)}),
+        f.key("{000214EE-0000-0000-C000-000000000046}",{},{f.string("","other")})});
     auto classes = f.key("Classes",{
-        f.key("CLSID",{cmd,f.key(link,{ext})}),
+        f.key("CLSID",{cmd,f.key(link,{ext}),history}),
+        f.key(".lnk",{fileLinks}),
         f.key("lnkfile",{f.key("shellex",{menu})}),
         f.key(".exe",{},{f.string("","exefile")}),
         association("exefile","open","\"%1\" %*"),
@@ -159,6 +166,11 @@ void software() {
     assert(text && !strcmp(text,"C:\\WINDOWS\\system32\\NOTEPAD.EXE %1"));
     assert(!strcmp(shell("Software\\Classes\\.txt"),"txtfile"));
     assert(!shell("Software\\Classes\\.ini"));
+    const auto *mru = shell("Software\\Classes\\CLSID\\{53bd6b4e-3780-4693-afc3-7161c2f3ee9c}\\InprocServer32");
+    assert(mru && !strcmp(mru,"C:\\WINDOWS\\system32\\shdocvw.dll"));
+    const auto *shortcut = shell("Software\\Classes\\.lnk\\ShellEx\\{000214F9-0000-0000-C000-000000000046}");
+    assert(shortcut && !strcmp(shortcut,link));
+    assert(!shell("Software\\Classes\\.lnk\\ShellEx\\{000214EE-0000-0000-C000-000000000046}"));
     assert(!shell("Software\\Classes\\inifile\\shell\\open\\command"));
     assert(open && !strcmp(open,"\"%1\" %*"));
     assert(!shell("Software\\Classes\\cplfile\\shell\\cplopen\\command"));

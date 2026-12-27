@@ -34,6 +34,20 @@ int main()
     assert(!store.Seed("C:\\Fixture\\Hidden.txt","item",4));
     assert(!store.Attributes("C:\\Fixture\\Hidden.txt",2));
     assert(!store.Seed("C:\\Test Name.txt","item",4));
+    char doc[260]{};
+    constexpr auto folder = "C:\\Fixture\\Nested";
+    assert(RecentDocument(files,"\"C:\\WINDOWS\\notepad.exe\" C:\\Fixture\\Nested\\Test Name.txt","",doc));
+    assert(!strcmp(doc,"C:\\Fixture\\Nested\\Test Name.txt"));
+    assert(RecentDocument(files,"notepad \"Test Name.txt\"",folder,doc));
+    assert(!strcmp(doc,"C:\\Fixture\\Nested\\Test Name.txt"));
+    assert(RecentDocument(files,"notepad.exe  C:\\Test Name.txt   ",folder,doc));
+    assert(!strcmp(doc,"C:\\Test Name.txt"));
+    for (auto input : {"notepad", "notepad /p Test Name.txt", "notepad C:\\Fixture\\Hidden.txt",
+                       "notepad C:\\Missing.txt", "notepad D:\\Test Name.txt",
+                       "notepad \"Test Name.txt\" other.txt", "notepad \\\\server\\Name.txt",
+                       "notepad \"Test Name.txt", "notepad \"\"", "notepad C:\\*.txt",
+                       "notepad C:\\Fixture", "notepad \"C:\\Test Name.txt\" /p"})
+        assert(!RecentDocument(files,input,folder,doc));
     Search query;
     assert(!query.Begin(files,"C:\\Missing","*.txt"));
     assert(!query.Begin(files,"C:\\Test Name.txt","*"));

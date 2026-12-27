@@ -79,10 +79,11 @@ open -n /Applications/neoXP.app --args --machine "$HOME/neoXP-standalone" --exe 
 Explorer loads XP's own `shell32.dll`, `shlwapi.dll`, `comctl32.dll`, `browseui.dll`, `shdocvw.dll` and `msvcrt.dll` from System32. The XP-only profile needs no Windows Me installation.
 
 - Choose **My Computer → Help → About Windows** or enter `winver` in **Start → Run**. XP's own shell displays the version and service pack. The license link appears as plain text.
-- Open **My Computer → Local Disk (C:)** to browse the extracted installation.
+- Open **My Computer → neoXP (C:)** to browse the extracted installation.
+- Drag a desktop file onto a folder to move it. Hold **Ctrl** to copy or press **Esc** to cancel. Open **Recycle Bin** to restore a deleted item. Emptying the bin removes its contents permanently.
 - Open **Start → All Programs → Games → Minesweeper** or use the Calculator, Minesweeper and Notepad pins. XP's own shell merges shared and personal shortcuts and opens the installed links. The Pinball executable opens and closes, though full gameplay and audio are untested.
 - Choose **Start → Run** and enter `calc`, `winmine`, `notepad`, `pinball`, `sysdm.cpl` or `desk.cpl`. XP handles command lookup and error messages. The host currently accepts a limited set of guest programs.
-- Choose **Start → Search** to find a file by name or wildcard on C. Open a text file from the results to read it in XP Notepad. **Help and Support** opens the offline lessons from the installed Windows XP Tour.
+- Choose **Start → Search** to find a file by name or wildcard on C. Open a text file from the results in XP Notepad and reopen it from **My Recent Documents**. **Help and Support** opens the offline lessons from the installed Windows XP Tour.
 - Open **Start → Control Panel** or **Printers and Faxes**. The printer folder opens without a running print spooler. Printing is unavailable.
 - Right-click **My Computer → Properties** to check the XP edition, service pack and virtual hardware.
 - Right-click the desktop and select **Properties**. Choose **Desktop** to preview a wallpaper such as **Autumn** and click **OK**. XP's installed image libraries handle JPEG wallpapers. Choose **Settings** to change the resolution and confirm the change to keep it.
@@ -143,6 +144,11 @@ After building the app, these macOS checks use private APFS copies of the profil
 ```sh
 python3 tools/test_neoxp_launch.py
 python3 tools/test_neoxp_standalone.py
+python3 tools/test_neoxp_desktop_commands.py
+python3 tools/test_neoxp_folders.py
+python3 tools/test_neoxp_start.py
+python3 tools/test_neoxp_transfer.py
+python3 tools/test_neoxp_files.py
 python3 tools/test_neoxp_display.py
 python3 tools/test_neoxp_apps.py --xp-only --root "$HOME/neoXP-standalone"
 python3 tools/test_neoxp_sc.py --root "$HOME/neoXP-standalone"

@@ -7,6 +7,7 @@
 #include "x86_xp_folder.inc"
 #include "x86_xp_descriptor.inc"
 #include "x86_xp_station.inc"
+#include "x86_xp_devices.inc"
     API_CASE("SaferGetPolicyInformation") {
         // No NT software restriction policy service is mounted. Report
         // an unsupported query without supplying a guest policy value.

@@ -2,6 +2,7 @@
 // Only Explorer's standalone desktop list reaches this handler. XP's
 // drag image helper expects an OLE drop service. Local placement uses
 // the real list's selection, icon positions and hit test instead.
+#include "x86_xp_drop.inc"
     API_CASE("XPDesktopDrag") {
         unsigned nm[11] = {};
         if (!virtual_memory.Access(a[3],sizeof nm,false) || !Read(a[3],nm,sizeof nm)) return 1;
@@ -15,6 +16,7 @@
         const auto deadline = Now() + 30 * 1000000ull;
         Api("SetCapture",&list);
         bool dropped = false;
+        unsigned keys=0;
         Gdi::POINT point{};
         while (state != Failed && state != Exited && Now() < deadline &&
                Api("GetCapture",nullptr) == list) {
@@ -35,6 +37,7 @@
             if (msg.message == up) {
                 point = {msg.x,msg.y};
                 dropped = true;
+                keys = (msg.wparam & 12) | button;
                 break;
             }
         }
@@ -50,9 +53,13 @@
         if (!mem) return 1;
         const int hit[6] = {point.x,point.y};
         const unsigned target = Store(mem,hit,sizeof hit) ? Send(list,0x1012,0,mem) : source;
-        // Dropping onto another object needs a file transfer. Leave the
-        // selection in place until an IDropTarget accepts the data.
-        if (target != ~0u || right || (User::Style(list) & 0x100)) {
+        if (target != ~0u) {
+            Free(mem);
+            const unsigned args[] = {list,source,target,keys,screen[0],screen[1]};
+            XpExplorerApi("XPDesktopDrop",args);
+            return 1;
+        }
+        if (right || (User::Style(list) & 0x100)) {
             Free(mem);
             return 1;
         }
@@ -138,7 +145,30 @@
             *end = 0;
             return !strcasecmp(path,desktop);
         };
-        if (!inside(a[0]) && !inside(a[1])) return 0;
+        // The Recycle Bin is a virtual folder. Directory watchers cover
+        // the physical storage, but XP's view has to reread INFO2 after
+        // an object enters or leaves the bin. Queue Refresh so the move
+        // and the index update finish before DefView enumerates again.
+        auto recycled = [&](unsigned name) {
+            char path[260]{};
+            if (!name || files.FullPath(ReadString(name),path)) return false;
+            const char *leaf = strrchr(path,'\\');
+            return leaf && leaf==path+11 && path[1]==':' && !strncasecmp(path+2,"\\RECYCLED",9) &&
+                   (leaf[1]=='d' || leaf[1]=='D') && (leaf[2]|32)==(path[0]|32) &&
+                   leaf[3]>='0' && leaf[3]<='9';
+        };
+        const bool bin = recycled(a[0]) || recycled(a[1]);
+        if (bin) {
+            for (const char *klass : {"CabinetWClass","ExploreWClass"}) {
+                unsigned frame = 0;
+                while ((frame = User::FindWindowEx(0,frame,klass,"Recycle Bin"))) {
+                    if (User::WindowProcess(frame) != process_id) continue;
+                    const auto view = User::FindWindowEx(frame,0,"SHELLDLL_DefView",nullptr);
+                    if (view) User::PostMessage(view,0x111,0x7103,0);
+                }
+            }
+        }
+        if (!bin && !inside(a[0]) && !inside(a[1])) return 0;
         const unsigned view = User::FindWindowEx(shell,0,"SHELLDLL_DefView",nullptr);
         return view && User::PostMessage(view,0x111,0x7103,0);
     }

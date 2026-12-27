@@ -418,9 +418,25 @@ inline void ShellDefaults(const Hive &hive, XpNt::Profile &profile, bool imaging
         "Software\\Classes\\CLSID\\{4a7ded0a-ad25-11d0-98a8-0800361b1103}\\InProcServer32";
     field(documents,server,"","C:\\WINDOWS\\system32\\mydocs.dll");
     field(documents,server,"ThreadingModel","Apartment");
+    // SHELL32 opens MruLongList by its registered server. XP itself
+    // writes and orders RecentDocs and builds the shortcuts in CSIDL_RECENT.
+    const auto mru = hive.child(hive.child(ids,"{53bd6b4e-3780-4693-afc3-7161c2f3ee9c}"),
+                                "InProcServer32");
+    constexpr char recentServer[] =
+        "Software\\Classes\\CLSID\\{53bd6b4e-3780-4693-afc3-7161c2f3ee9c}\\InprocServer32";
+    field(mru,recentServer,"","C:\\WINDOWS\\system32\\shdocvw.dll");
+    field(mru,recentServer,"ThreadingModel","Apartment");
     // These two marker keys let XP's own Shell Link provide the default
     // verb for a shortcut. Never import arbitrary extension handlers.
     constexpr char link[] = "{00021401-0000-0000-C000-000000000046}";
+    // The Recent menu resolves the document behind a link via IShellLink.
+    const auto shortcut = hive.child(hive.child(classes,".lnk"),"ShellEx");
+    for (const char *iid : {"{000214F9-0000-0000-C000-000000000046}",
+                            "{000214EE-0000-0000-C000-000000000046}"}) {
+        char path[96];
+        std::snprintf(path,sizeof path,"Software\\Classes\\.lnk\\ShellEx\\%s",iid);
+        field(hive.child(shortcut,iid),path,"",link);
+    }
     const auto handlers = hive.child(hive.child(links,"shellex"),"ContextMenuHandlers");
     const auto extensions = hive.child(hive.child(ids,link),"shellex");
     if (hive.child(handlers,link).n && hive.child(extensions,"MayChangeDefaultMenu").n &&

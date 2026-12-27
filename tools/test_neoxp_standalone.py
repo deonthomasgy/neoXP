@@ -4,12 +4,11 @@
 import argparse
 import os
 from pathlib import Path
-import subprocess
 import tempfile
 
 from host_window_lists import tops, window
 from test_neoxp_apps import ROOT, hive_digests
-from test_neoxp_desktop import check_wallpaper, run_desktop
+from test_neoxp_desktop import clone_xp_desktop, check_wallpaper, run_desktop
 from test_neoxp_explorer import panel_layout
 from test_neoxp_launch import EXPLORER
 
@@ -22,8 +21,7 @@ def exercise(root, host):
         raise ValueError('Expected the standalone XP drive')
     with tempfile.TemporaryDirectory(prefix='neoxp-explorer-only-') as temp:
         machine = Path(temp).resolve()
-        subprocess.run(['cp', '-cR', source, machine], check=True)
-        drive = machine / 'C'
+        drive = clone_xp_desktop(source, machine)
         before = hive_digests(drive)
         desk, menu = machine / 'desktop.bmp', machine / 'menu.bmp'
 
@@ -103,13 +101,13 @@ def exercise(root, host):
         log = run('2.5:click=22,752', '3:wait=DV2ControlHost|Start Menu',
                   f'3.7:click={places[0]+40},{places[1]+4*25+12}',
                   '4.3:wait=CabinetWClass|My Computer', '5.3:tops=1',
-                  '6.2:dblclick=70,149', '7:wait=CabinetWClass|Local Disk (C:)',
+                  '6.2:dblclick=70,149', '7:wait=CabinetWClass|neoXP (C:)',
                   '8:tops=1', '9:menu=quit')
-        for frame, title in zip(tops(log), ('My Computer','Local Disk (C:)'), strict=True):
+        for frame, title in zip(tops(log), ('My Computer','neoXP (C:)'), strict=True):
             if not any(w['visible'] and w['class'] == 'CabinetWClass' and w['title'] == title
                        for w in frame['windows']):
                 raise AssertionError('Missing folder window for ' + title)
-        print('PASS standalone My Computer and Local Disk (C:)', flush=True)
+        print('PASS standalone My Computer and neoXP (C:)', flush=True)
         for y, name in ((94,'My Documents'), (257,'My Computer')):
             log = run(f'2.7:dblclick=34,{y}', f'3.7:wait=CabinetWClass|{name}', '5:tops=1', '6:menu=quit')
             folders = [w['title'] for w in tops(log)[-1]['windows'] if w['visible'] and w['class'] == 'CabinetWClass']

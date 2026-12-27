@@ -56,7 +56,18 @@
             const unsigned open = ModuleProcedure(shell,"ShellExecuteExW",0);
             const unsigned get[] = {a[0],folder,mem};
             bool shown = false;
-            if (ok && open && XpShell::DesktopFile(item[8],read)) {
+            if (folder==10 || folder==18) {
+                // The /idlist launch loses virtual desktop children. Ask
+                // Explorer to bind the installed namespace by parsing name.
+                const unsigned run = ModuleProcedure(shell,"ShellExecuteA",0);
+                const unsigned file = String("C:\\WINDOWS\\explorer.exe");
+                const unsigned target = String(folder==10 ? "::{645FF040-5081-101B-9F08-00AA002F954E}" :
+                                                           "::{208D2C60-3AEA-1069-A2D7-08002B30309D}");
+                const unsigned args[] = {a[0],0,file,target,0,1};
+                shown = run && file && target && Call(run,args,6)>32;
+                if (file) Free(file);
+                if (target) Free(target);
+            } else if (ok && open && XpShell::DesktopFile(item[8],read)) {
                 const unsigned path = ModuleProcedure(shell,"SHGetPathFromIDListW",0);
                 const unsigned resolve[] = {item[8],mem+unsigned(sizeof item)};
                 const unsigned info[15] = {60,0x400,a[0],0,mem+unsigned(sizeof item),0,0,1};

@@ -5,12 +5,11 @@ import argparse
 import os
 from pathlib import Path
 import re
-import subprocess
 import tempfile
 
 from host_window_lists import tops
 from test_neoxp_apps import ROOT, hive_digests
-from test_neoxp_desktop import run_desktop
+from test_neoxp_desktop import clone_xp_desktop, run_desktop
 from test_neoxp_launch import EXPLORER
 
 
@@ -20,19 +19,10 @@ def exercise(root, host):
         raise ValueError('Expected a native neoXP host and a standalone XP drive')
     with tempfile.TemporaryDirectory(dir=ROOT / 'build', prefix='xp-transfer-') as work:
         machine = Path(work).resolve()
-        subprocess.run(['cp', '-cR', source, machine], check=True)
-        drive = machine / 'C'
+        drive = clone_xp_desktop(source, machine)
         before = hive_digests(drive)
         user = drive / 'Documents and Settings/Administrator'
         desk, docs = user / 'Desktop', user / 'My Documents'
-        # Park existing desktop items outside the *cloned* drive to give
-        # the English SP3 shell reproducible icon positions.
-        for n, folder in enumerate((desk, user.parent / 'All Users/Desktop')):
-            if folder.is_symlink() or not folder.resolve().is_relative_to(drive):
-                raise ValueError('The test requires local desktop folders')
-            if folder.exists():
-                folder.rename(machine / f'parked-{n}')
-            folder.mkdir(parents=True)
         if docs.is_symlink() or not docs.resolve().is_relative_to(drive):
             raise ValueError('The test requires a local My Documents folder')
         docs.mkdir(parents=True, exist_ok=True)

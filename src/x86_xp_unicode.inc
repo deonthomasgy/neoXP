@@ -85,6 +85,7 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
     switch (name.id)
     {
 #include "x86_xp_version.inc"
+#include "x86_xp_volume.inc"
     API_CASE("CharNextW") {
         unsigned short ch = 0;
         if (!a[0] || !Read(a[0], &ch, 2)) return false;
@@ -261,9 +262,16 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
             return true;
         }
         // XP opens shortcuts and wallpaper streams with FILE_SHARE_DELETE.
-        // Keep the read/write sharing bits. The guest store does not
-        // permit deletion of open files or implement delete-on-close.
+        // The store reserves exclusive access for pending deletion.
+        // Keep the read/write sharing bits on ordinary opens.
         if (XpRuntime::standalone && API_IS(name,"CreateFileW") && a[2] <= 7) a[2] &= ~4u;
+        if (XpRuntime::standalone && API_IS(name,"DeleteFileW") &&
+            !strcasecmp(modules[0].path,"C:\\WINDOWS\\explorer.exe")) {
+            result = Api("DeleteFileA",a);
+            const unsigned changed[] = {a[0],0};
+            if (result) XpExplorerApi("XPDesktopChanged",changed);
+            return true;
+        }
         ansi = API_IS(name, "CreateFileW") ? "CreateFileA" :
                API_IS(name, "DeleteFileW") ? "DeleteFileA" : "GetFileAttributesA";
         break;

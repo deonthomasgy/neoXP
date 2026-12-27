@@ -31,6 +31,11 @@
             last_error = 87;
             return 0;
         }
+        auto refresh = [&]() {
+            const unsigned changed[] = {move ? String(source) : 0, String(dest)};
+            XpExplorerApi("XPDesktopChanged",changed);
+            for (unsigned p : changed) if (p) Free(p);
+        };
         if (move) {
             char from[260]{}, to[260]{};
             error = files.FullPath(source,from);
@@ -38,6 +43,7 @@
             if (!error) error = files.store.Rename(from,to,flags & 1);
             if (error != 17 || !(flags & 2)) {
                 if (error) last_error = error;
+                else refresh();
                 return !error;
             }
         }
@@ -55,5 +61,6 @@
             if (!files.FullPath(source,from)) files.store.Remove(from,false);
         }
         if (error) last_error = error;
+        else refresh();
         return !error;
     }

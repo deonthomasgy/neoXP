@@ -29,7 +29,7 @@ unsigned Application::VolumeInformationApi(ApiName name,const unsigned*a){
    if(!app.files.store.Ready(s[0]))return 21;
    // Node::name[256] retains filename bytes. The store is case-insensitive and
    // implements no ACL, compression, encryption, sparse file or Unicode layer.
-   Text(fs,"NEO98");maximum=255;flags=2;return 0;
+   Text(fs,XpRuntime::standalone ? "neoXP" : "NEO98");maximum=255;flags=2;return 0;
   }
   bool Label(unsigned root,unsigned label){const char*s=app.ReadString(root);if(strlen(s)!=3||s[1]!=':')return false;
    if(!app.files.store.Ready(s[0]))return false;

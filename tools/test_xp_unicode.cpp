@@ -3,6 +3,7 @@
 #include "api_name.h"
 #include <cassert>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <strings.h>
 
@@ -34,6 +35,18 @@ struct Application {
     unsigned temporary = 0, last_error = 0;
     unsigned local_bytes = 0, locks = 0;
     bool cancel = false, read_only = false;
+    struct {
+        struct {
+            bool Drive(char letter) const { return letter=='C' || letter=='E'; }
+            unsigned DriveType(char letter) const { return letter=='E' ? 5u : 3u; }
+        } store;
+    } files;
+    unsigned Device(ApiName name, const unsigned *a) {
+        switch (name.id) {
+#include "x86_xp_devices.inc"
+        default: assert(false);
+        }
+    }
     unsigned changes = 0;
     struct EditHandle { unsigned hwnd, memory; bool blocked = false; } edit_handles[2] = {};
     bool Read(unsigned p, void *data, unsigned size) {
@@ -117,6 +130,15 @@ struct Application {
             if (read_only) { last_error = 3; return ~0u; }
             return 0x60002008;
         }
+        if (!strcmp(name,"GetDiskFreeSpaceA") || !strcmp(name,"GetDiskFreeSpaceExA")) {
+            assert(!strcmp(ReadString(a[0]),"C:\\"));
+            const unsigned n = !strcmp(name,"GetDiskFreeSpaceA") ? 512 : 8192;
+            return Store(a[1],&n,sizeof n);
+        }
+        if (!strcmp(name,"GetVolumeInformationA")) {
+            assert(!strcmp(ReadString(a[0]),"C:\\"));
+            return a[2] >= 6 && a[7] >= 6 && Store(a[1],"Label",6) && Store(a[6],"neoXP",6);
+        }
         if (!strcmp(name,"GetFullPathNameA")) {
             assert(!strcmp(ReadString(a[0]),"One") && a[1] >= 7);
             const unsigned leaf = a[2]+3;
@@ -128,7 +150,7 @@ struct Application {
             assert(Store(a[1],!strcmp(name,"GetLongPathNameA") ? "One" : "ONE",4));
             return 3;
         }
-        if (!strcmp(name,"CreateDirectoryA") || !strcmp(name,"MoveFileA") ||
+        if (!strcmp(name,"DeleteFileA") || !strcmp(name,"CreateDirectoryA") || !strcmp(name,"MoveFileA") ||
             !strcmp(name,"RemoveDirectoryA")) {
             assert(!strcmp(ReadString(a[0]),"One"));
             if (!strcmp(name,"MoveFileA")) assert(!strcmp(ReadString(a[1]),"Two"));
@@ -492,6 +514,41 @@ int main()
     assert(app.Store(3100,u"\x0101",4));
     assert(app.XpUnicodeApi("MoveFileW",directory,result) && !result && app.last_error == 1113);
     assert(app.changes == 2 && !app.temporary);
+    app.read_only = true;
+    assert(app.XpUnicodeApi("DeleteFileW",directory,result) && !result && app.changes == 2);
+    app.read_only = false;
+    assert(app.XpUnicodeApi("DeleteFileW",directory,result) && result && app.changes == 3);
+    unsigned devices[] = {0,3500,96};
+    assert(app.Device("QueryDosDeviceW",devices)==7);
+    assert(!memcmp(app.memory+3500,u"C:\0E:\0",14));
+    devices[0] = 3400;
+    assert(app.Store(3400,u"c:",6));
+    constexpr char16_t diskName[] = u"\\Device\\HarddiskVolume1\0";
+    assert(app.Device("QueryDosDeviceW",devices)==sizeof diskName / 2);
+    assert(!memcmp(app.memory+3500,diskName,sizeof diskName));
+    assert(app.Store(3400,u"E:",6));
+    constexpr char16_t cdName[] = u"\\Device\\CdRom0\0";
+    assert(app.Device("QueryDosDeviceW",devices)==sizeof cdName / 2);
+    assert(!memcmp(app.memory+3500,cdName,sizeof cdName));
+    devices[2] = 3;
+    assert(!app.Device("QueryDosDeviceW",devices) && app.last_error==122);
+    assert(app.Store(3400,u"Z:",6));
+    assert(!app.Device("QueryDosDeviceW",devices) && app.last_error==2);
+    unsigned volume[16] = {2200,3200,6,0,0,0,3300,6}, n = 0;
+    assert(app.XpUnicodeApi("GetDiskFreeSpaceW",volume,result) && result);
+    assert(app.Read(3200,&n,4) && n == 512);
+    assert(app.XpUnicodeApi("GetDiskFreeSpaceExW",volume,result) && result);
+    assert(app.Read(3200,&n,4) && n == 8192);
+    assert(app.XpUnicodeApi("GetVolumeInformationW",volume,result) && result);
+    assert(!memcmp(app.memory+3200,u"Label",12) && !memcmp(app.memory+3300,u"neoXP",12));
+    volume[7] = 0;
+    assert(app.XpUnicodeApi("GetVolumeInformationW",volume,result) && !result && app.last_error==111);
+    volume[7] = 6;
+    volume[6] = app.bytes-4;
+    assert(app.XpUnicodeApi("GetVolumeInformationW",volume,result) && !result && app.last_error==87);
+    volume[0] = 3100;
+    assert(app.XpUnicodeApi("GetVolumeInformationW",volume,result) && !result && app.last_error==1113);
+    assert(!app.temporary);
     const char16_t path[] = u"program.lnk";
     assert(app.Store(3000,path,sizeof path));
     unsigned fileArgs[16] = {3000,0x80000000,5,0,3};

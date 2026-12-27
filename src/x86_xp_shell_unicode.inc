@@ -316,6 +316,7 @@
             last_error = 50; // ERROR_NOT_SUPPORTED
             return true;
         }
+        const bool editor = XpCompat::Notepad(exe);
         if ((startup[11] & 0x800) && linkTitle) { // STARTF_TITLEISLINKNAME
             const unsigned directory = scratch.Make(260);
             const unsigned args[16] = {linkTitle,startup[3],a[0],directory};
@@ -324,8 +325,13 @@
         a[8] = scratch.Make(sizeof startup);
         if (!a[8] || !Store(a[8], startup, sizeof startup)) return false;
         a[5] &= ~0x400u;
-        ansi = "CreateProcessA";
-        break;
+        result = Api("CreateProcessA",a);
+        if (result && editor && a[1]) {
+            const auto error = last_error;
+            XpExplorerApi("XPRecentDocument",a);
+            last_error = error;
+        }
+        return true;
     }
     API_CASE("InsertMenuW")
     API_CASE("ModifyMenuW")

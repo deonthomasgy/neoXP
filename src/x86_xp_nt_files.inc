@@ -64,9 +64,12 @@
         if ((create && (a[7] != 1 || a[10])) || (options & 0x1000)) return unsupported;
         const unsigned access = ((a[1] & 0x80000001) ? 1u : 0u) | ((a[1] & 0x40000006) ? 2u : 0u);
         unsigned handle = 0, detail = 0;
-        if (options & 1) return unsupported; // directory handles
+        const bool canDelete = (a[1]&0x10000)!=0, directory = (options&1)!=0;
+        if (directory && (!canDelete || (options & 0x40))) return unsupported;
+        const unsigned error = canDelete ? files.OpenForDelete(path,access,share&3,directory,handle) :
+            files.Open(path,access,share&3,3,0,handle,detail);
         unsigned status = 0;
-        switch (files.Open(path,access,share & 3,3,0,handle,detail)) {
+        switch (error) {
         case 0: break;
         case 2: status = 0xc0000034; break;
         case 3: status = 0xc000003a; break;
@@ -82,6 +85,27 @@
             return BadAddress;
         }
         return status;
+    }
+    API_CASE("NtSetInformationFile") {
+        // XP probes DELETE rights before recycling. The first disposition
+        // marks the object and the second cancels it, both on the same
+        // handle. An uncanceled disposition takes effect at final close.
+        if (!a[1] || !virtual_memory.Access(a[1],8,true)) return BadAddress;
+        unsigned status = 0;
+        unsigned char remove = 0;
+        if (a[4]!=13) status = 0xc0000003; // FileDispositionInformation
+        else if (!a[3]) status = 0xc0000004;
+        else if (!read(a[2],&remove,1)) return BadAddress;
+        else switch (files.SetDisposition(a[0],remove!=0)) {
+        case 0: break;
+        case 6: status = 0xc0000008; break;
+        case 8: status = 0xc0000017; break;
+        case 19: status = 0xc00000a2; break;
+        case 32: status = 0xc0000043; break;
+        default: status = 0xc0000022; break;
+        }
+        const unsigned io[2] = {status,0};
+        return write(a[1],io,sizeof io) ? status : BadAddress;
     }
     API_CASE("NtQueryInformationFile")
     API_CASE("NtFsControlFile") {

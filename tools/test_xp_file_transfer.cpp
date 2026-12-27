@@ -53,4 +53,34 @@ int main() {
     assert(!copy("C:\\named.bin",true) && match("C:\\named.bin",bytes,sizeof bytes));
     assert(match(src,bytes,sizeof bytes));
     puts("PASS XP file copy, progress, collision, cancellation, read-only target and replacement");
+    // XP tests whether deletion is permitted by setting and clearing
+    // FileDispositionInformation on the *same* handle before its move.
+    unsigned file = 0, other = 0, status = 0;
+    assert(!fs.Open(src,1,3,3,0,file,status));
+    assert(fs.SetDisposition(file,true)==5);
+    assert(fs.OpenForDelete(src,0,3,false,other)==32);
+    assert(!fs.Close(file) && match(src,bytes,sizeof bytes));
+    assert(!drive.Attributes(src,1));
+    assert(!fs.OpenForDelete(src,0,3,false,file));
+    assert(fs.SetDisposition(file,true)==5 && !fs.Close(file));
+    assert(match(src,bytes,sizeof bytes) && !drive.Attributes(src,32));
+    assert(!fs.OpenForDelete(src,0,3,false,file));
+    assert(!fs.SetDisposition(file,true));
+    assert(fs.Open(src,1,3,3,0,other,status)==32);
+    assert(!fs.SetDisposition(file,false) && !fs.Close(file));
+    assert(fs.SetDisposition(file,true)==6 && match(src,bytes,sizeof bytes));
+    assert(!fs.OpenForDelete(src,0,3,false,file));
+    assert(!fs.Duplicate(file,fs,0,true,false,other));
+    assert(!fs.SetDisposition(file,true) && !fs.Close(file) && match(src,bytes,sizeof bytes));
+    assert(!fs.Close(other) && missing(src));
+    const char dir[] = "C:\\Disposable";
+    assert(!drive.MakeDirectory(dir));
+    assert(fs.Open(dir,0,3,3,0,file,status)==5 && fs.OpenForDelete(dir,0,3,false,file)==5);
+    assert(!fs.OpenForDelete(dir,0,3,true,file));
+    assert(!fs.SetDisposition(file,true) && !fs.SetDisposition(file,false));
+    assert(!fs.Close(file) && !missing(dir));
+    assert(!fs.OpenForDelete(dir,0,3,true,file));
+    assert(!fs.SetDisposition(file,true) && !fs.Close(file) && missing(dir));
+    assert(fs.OpenForDelete("C:\\",0,3,true,file)==5);
+    puts("PASS XP file and directory dispositions, read-only, sharing, cancel and final close");
 }

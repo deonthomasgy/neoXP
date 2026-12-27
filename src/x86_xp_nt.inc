@@ -91,6 +91,7 @@ unsigned Application::XpNtImport(const char *dll, const char *name, unsigned ord
         {"NTDLL.DLL", "NtOpenFile", 6},
         {"NTDLL.DLL", "NtCreateFile", 11},
         {"NTDLL.DLL", "NtQueryInformationFile", 5},
+        {"NTDLL.DLL", "NtSetInformationFile", 5},
         {"NTDLL.DLL", "NtFsControlFile", 10},
         {"NTDLL.DLL", "RtlCopySid", 3},
         {"NTDLL.DLL", "NtQueryInformationToken", 5},

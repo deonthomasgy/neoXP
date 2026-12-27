@@ -32,6 +32,8 @@
         Free(fmt);
         return result;
     }
+    API_CASE("CoMarshalInterThreadInterfaceInStream")
+    API_CASE("CoGetInterfaceAndReleaseStream")
     API_CASE("OleSetClipboard")
     API_CASE("OleIsCurrentClipboard")
     API_CASE("OleFlushClipboard")
@@ -59,7 +61,7 @@
         static_assert(sizeof(Format) == 20 && sizeof(Medium) == 12);
         struct Object {
             unsigned table, refs, methods[12], iid, sequence, position, count;
-            unsigned formats[8];
+            unsigned formats[8], copies[8];
         };
         constexpr unsigned dataIid = 0x10e, enumIid = 0x103;
         auto create = [&](Object init, unsigned out) {
@@ -93,6 +95,7 @@
             Write32(out,p);
             return 0u;
         };
+#include "x86_xp_marshal.inc"
         if (API_IS(name,"OleGetClipboard") || API_IS(name,"OleSetClipboard") ||
             API_IS(name,"OleFlushClipboard") || API_IS(name,"OleIsCurrentClipboard")) {
             auto &clip = xp_ole_clipboard;
@@ -206,7 +209,11 @@
         }
         if (API_IS(name,"ClipRelease")) {
             Write32(p+4,--cur.refs);
-            if (!cur.refs) Free(p);
+            if (!cur.refs) {
+                if (cur.iid==dataIid)
+                    for (unsigned copy : cur.copies) if (copy) LocalMemoryApi("GlobalFree",&copy);
+                Free(p);
+            }
             return cur.refs;
         }
         if (cur.iid == enumIid) {
@@ -229,6 +236,7 @@
         if (API_IS(name,"ClipEnumFormats")) {
             if (a[1] != 1) return 0x80004001; // DATADIR_GET only
             cur.iid = enumIid;
+            memset(cur.copies,0,sizeof cur.copies);
             cur.position = 0;
             return create(cur,a[2]);
         }
@@ -253,11 +261,33 @@
         if (fmt.index != ~0u) return 0x80040068;
         if (!(fmt.medium & 1)) return badMedium;
         if (fmt.target) return 0x80040065;
-        bool offered = false;
-        for (unsigned i=0; i<cur.count; ++i) if (cur.formats[i] == fmt.id) offered = true;
-        if (!offered || cur.sequence != ClipboardApi("GetClipboardSequenceNumber",nullptr)) return badFormat;
+        unsigned index = 0;
+        while (index<cur.count && cur.formats[index]!=fmt.id) ++index;
+        if (index==cur.count) return badFormat;
+        const unsigned source = cur.copies[index];
+        if (!source && cur.sequence != ClipboardApi("GetClipboardSequenceNumber",nullptr)) return badFormat;
         if (query) return 0;
-        const unsigned block = CopyXpClipboardData(fmt.id,cur.sequence);
+        unsigned block = 0;
+        if (source) {
+            const unsigned bytes = LocalMemoryApi("GlobalSize",&source);
+            const unsigned alloc[] = {0x42,bytes};
+            block = LocalMemoryApi("GlobalAlloc",alloc);
+            const unsigned src = LocalMemoryApi("GlobalLock",&source);
+            const unsigned dst = block ? LocalMemoryApi("GlobalLock",&block) : 0;
+            unsigned copied = 0;
+            unsigned char buffer[1024];
+            while (src && dst && copied < bytes) {
+                const unsigned n = bytes-copied < sizeof buffer ? bytes-copied : unsigned(sizeof buffer);
+                if (!Read(src+copied,buffer,n) || !Store(dst+copied,buffer,n)) break;
+                copied += n;
+            }
+            if (src) LocalMemoryApi("GlobalUnlock",&source);
+            if (dst) LocalMemoryApi("GlobalUnlock",&block);
+            if (copied!=bytes) {
+                if (block) LocalMemoryApi("GlobalFree",&block);
+                return noMemory;
+            }
+        } else block = CopyXpClipboardData(fmt.id,cur.sequence);
         if (!block) return badFormat;
         const Medium result{1,block,0};
         if (Store(a[2],&result,sizeof result)) return 0;

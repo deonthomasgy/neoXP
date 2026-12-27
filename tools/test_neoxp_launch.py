@@ -12,6 +12,7 @@ import time
 
 from host_window_lists import tops, window
 from test_neoxp_apps import ROOT, NOTEPAD, hive_digests
+from test_neoxp_desktop import clone_xp_desktop
 
 CALC = r'C:\WINDOWS\system32\calc.exe'
 EXPLORER = r'C:\WINDOWS\explorer.exe'
@@ -177,7 +178,7 @@ def exercise(root, host):
         machine = Path(folder).resolve() / 'neoXP-standalone'
         finder(host, machine, missing=True)
         machine.mkdir()
-        subprocess.run(['cp', '-cR', root / 'C', machine], check=True)
+        clone_xp_desktop(root / 'C', machine)
         before = hive_digests(machine / 'C')
         finder(host, machine)
         pair(host, machine, 'Notepad', 'SciCalc')

@@ -17,6 +17,7 @@ from PIL import Image
 
 from host_window_lists import tops
 from test_neoxp_apps import ROOT, hive_digests
+from test_neoxp_desktop import clone_xp_desktop
 from test_neoxp_launch import EXPLORER
 
 
@@ -24,7 +25,7 @@ PERSONAL = r'C:\Documents and Settings\Administrator\My Documents'
 SHARED = r'C:\Documents and Settings\All Users\Documents'
 FIXTURE = 'ExplorerProbe'
 COMPUTER = ('My Computer', 'My Computer')
-DRIVE = ('Local Disk (C:)', 'C:\\')
+DRIVE = ('neoXP (C:)', 'C:\\')
 PICTURES = ('My Pictures', PERSONAL + r'\My Pictures')
 SAMPLES = ('Sample Pictures', SHARED + r'\My Pictures\Sample Pictures')
 MUSIC = ('My Music', PERSONAL + r'\My Music')
@@ -158,8 +159,7 @@ def exercise(root, host):
         raise ValueError('Specify a native neoXP host and standalone XP profile')
     with tempfile.TemporaryDirectory(dir=ROOT / 'build', prefix='xp-folders-') as temp:
         machine = Path(temp).resolve()
-        subprocess.run(['cp', '-cR', source, machine], check=True)
-        drive = machine / 'C'
+        drive = clone_xp_desktop(source, machine)
         hives = hive_digests(drive)
         files = fixture(drive / FIXTURE)
 

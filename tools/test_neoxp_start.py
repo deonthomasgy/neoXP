@@ -123,7 +123,9 @@ def check(host, machine):
     check_document(log, note, link=True)
     print('PASS per-user Programs, Shell Link arguments and working directory', flush=True)
 
-    log, (search, found, note) = run('3.8:click=236,557', '4.7:tops=2', '5:type=Launch Search',
+    # The earlier shortcut launch already made a matching Recent .lnk.
+    # Include the extension to select just the underlying text document.
+    log, (search, found, note) = run('3.8:click=236,557', '4.7:tops=2', '5:type=Launch Search Test.txt',
         '5.6:key=0d', '8:tops=2', '8.8:button=Open', '10.8:tops=2', '11.5:menu=quit')
     for frame in (search, found):
         foreground(frame, '#32770', 'Search Results')
@@ -131,6 +133,21 @@ def check(host, machine):
         raise AssertionError('Search did not find the nested test file')
     check_document(log, note, link=False)
     print('PASS Search, file contents and XP text association', flush=True)
+
+    recent = machine / 'C/Documents and Settings/Administrator/Recent'
+    link = recent / 'Launch Search Test.lnk'
+    if not link.is_file() or link.read_bytes()[:4] != b'L\0\0\0':
+        raise AssertionError('XP did not record the opened document as a Shell Link')
+    # Check the persisted MRU using Explorer after a cold restart. A menu
+    # containing only the disabled Empty entry cannot reopen the document.
+    log, (history, note) = run('3.8:move=269,382', '4.9:tops=2',
+        '5.7:click=418,378', '8:tops=2', '8.9:menu=quit')
+    if len([w for w in history['windows'] if w['visible'] and w['class'] == 'BaseBar']) != 1:
+        raise AssertionError('Missing Recent Documents menu')
+    check_document(log, note, link=False)
+    if len(list(recent.glob('Launch Search Test*.lnk'))) != 1:
+        raise AssertionError('Reopening a recent item duplicated its shortcut')
+    print('PASS Recent Documents, XP shortcut persistence and reopening', flush=True)
 
     log, (help_page, taskbar, closed) = run('3.8:click=236,532', '4.7:tops=2',
         '5:key=28', '5.4:key=28', '6.4:tops=2', '7:key=1b', '7.7:tops=1', '8.2:menu=quit')

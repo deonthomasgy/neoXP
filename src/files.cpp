@@ -1528,6 +1528,17 @@ U Session::GetTime(U h,U index,TimeStamp&out) const {const auto*file=Handle(h);i
 U Session::SetTime(U h,U index,const TimeStamp&value){U error=ValidateTimeHandle(h,true);if(error)return error;if(index>2)return 87;auto stamp=value;if(index==1)stamp=AccessTime(stamp);if(index==2)stamp=WriteTime(stamp);const U node=Handle(h)->node;if((error=store.Promote(node)))return error;store.nodes[node].times[index]=stamp;store.Persist(node);if(index==2)store.Notify(store.nodes[node].parent,ChangeLastWrite);return 0;}
 U Session::Open(const char *path, U access, U share, U disposition, U attrs, U &handle, U &status)
 {
+    return OpenInternal(path,access,share,disposition,attrs,handle,status,false,false);
+}
+U Session::OpenForDelete(const char *path, U access, U share, bool directory, U &handle)
+{
+    U status = 0;
+    if (directory && access) return 5;
+    return OpenInternal(path,access,share,3,0,handle,status,directory,true);
+}
+U Session::OpenInternal(const char *path, U access, U share, U disposition, U attrs,
+                        U &handle, U &status, bool directory, bool can_delete)
+{
     handle = Invalid;
     status = 0;
     if (access & ~3u || share & ~3u || attrs & ~0xa7u)
@@ -1542,8 +1553,13 @@ U Session::Open(const char *path, U access, U share, U disposition, U attrs, U &
     bool exists = e == 0;
     if (e && e != 2)
         return e;
-    if (exists && (store.nodes[id].attributes & 16))
+    if (exists && bool(store.nodes[id].attributes & 16) != directory)
         return 5;
+    if (exists && can_delete) {
+        if (store.nodes[id].parent==Invalid) return 5;
+        if (store.Sealed(id)) return 19;
+        if (store.ImageHeld(id) || store.Opened(id)) return 32;
+    }
     if (exists && disposition == 1)
         return 80;
     if (!exists && (disposition == 3 || disposition == 5))
@@ -1600,7 +1616,9 @@ U Session::Open(const char *path, U access, U share, U disposition, U attrs, U &
     if(!h.cursor)return 8;
     h.owner = this;
     h.node = id;
-    h.access = access;
+    // Keep DELETE out of read/write and mapping permissions. This store
+    // does not permit another opener to share a pending deletion.
+    h.access = access | (can_delete ? 4u : 0u);
     h.null_device = false;
     h.mapping_access = access;
     h.share = share;
@@ -1665,8 +1683,31 @@ U Session::Close(U handle)
     // The last handle of a FILE_FLAG_DELETE_ON_CLOSE file is gone: the file
     // goes with it, as KERNEL32 deletes the path its object kept. ADVPACK
     // probes every destination folder with such a file (TMP4352$.TMP).
-    if(remove){store.Remove(remove,false);delete[] remove;}
+    if (remove) {
+        U id = Invalid;
+        if (!store.Lookup(remove,id) && id==h->node)
+            store.Remove(remove,(store.nodes[id].attributes & 16)!=0);
+        delete[] remove;
+    }
     return 0;
+}
+U Session::SetDisposition(U handle, bool remove)
+{
+    auto *h = Handle(handle);
+    if (!h || h->node==Invalid) return 6;
+    if (!(h->access & 4)) return 5;
+    if (!remove) {
+        delete[] h->cursor->delete_on_close;
+        h->cursor->delete_on_close = nullptr;
+        return 0;
+    }
+    const auto *node = store.Get(h->node);
+    if (!node || node->parent==Invalid || (node->attributes & 1)) return 5;
+    if (store.Sealed(h->node)) return 19;
+    if (store.ImageHeld(h->node)) return 32;
+    char path[260];
+    if (!store.Path(h->node,path)) return 3;
+    return SetDeleteOnClose(handle,path) ? 0u : 8u;
 }
 bool Session::SetDeleteOnClose(U handle, const char *absolute)
 {
@@ -1674,6 +1715,7 @@ bool Session::SetDeleteOnClose(U handle, const char *absolute)
     if(!h||!absolute)return false;
     const size_t length=strlen(absolute);
     char *copy=new char[length+1];
+    if (!copy) return false;
     memcpy(copy,absolute,length+1);
     delete[] h->cursor->delete_on_close;
     h->cursor->delete_on_close=copy;

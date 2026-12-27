@@ -5,12 +5,11 @@ import argparse
 import os
 from pathlib import Path
 import re
-import subprocess
 import tempfile
 
 from host_window_lists import tops
 from test_neoxp_apps import ROOT, hive_digests
-from test_neoxp_desktop import run_desktop
+from test_neoxp_desktop import clone_xp_desktop, run_desktop
 from test_neoxp_launch import EXPLORER
 
 
@@ -199,7 +198,7 @@ def exercise(root, host):
         for resolution in ('1024x768', '1152x864'):
             machine = Path(temp).resolve() / resolution
             machine.mkdir()
-            subprocess.run(['cp', '-cR', source, machine], check=True)
+            clone_xp_desktop(source, machine)
             before = hive_digests(machine / 'C')
             if resolution == '1024x768':
                 after_about(host, machine)
@@ -212,7 +211,7 @@ def exercise(root, host):
                 raise AssertionError('Desktop created a legacy runtime or changed an NT hive')
         machine = Path(temp).resolve() / 'items'
         machine.mkdir()
-        subprocess.run(['cp', '-cR', source, machine], check=True)
+        clone_xp_desktop(source, machine)
         before = hive_digests(machine / 'C')
         ordinary_items(host, machine)
         if (machine / 'Runtime').exists() or before != hive_digests(machine / 'C'):

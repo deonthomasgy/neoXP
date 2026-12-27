@@ -18,6 +18,25 @@ import import_xp
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def clone_xp_desktop(source, machine):
+    """Give coordinate-driven tests an empty Desktop on their own APFS copy."""
+    drive = machine / 'C'
+    if (source.name != 'C' or source.is_symlink() or not (source / '.neoxp-standalone').is_file()
+            or drive.exists() or drive.is_symlink() or machine.resolve() != machine):
+        raise ValueError('Expected an XP-only source and a new private machine')
+    subprocess.run(['cp', '-cR', source, machine], check=True)
+    # XP enumerates regular files before My Computer. Preserve user-created
+    # items outside the test drive so they cannot receive our scripted input.
+    for user in ('Administrator', 'All Users'):
+        desktop = drive / 'Documents and Settings' / user / 'Desktop'
+        if desktop.resolve() != desktop:
+            raise ValueError('Expected local desktop directories')
+        if desktop.exists():
+            desktop.rename(machine / ('saved-' + user))
+        desktop.mkdir(parents=True)
+    return drive
+
+
 def run_desktop(host, machine, steps, extra_args=('--desktop', '1024x768'), *, classic=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith(('NEO98_', 'NEOXP_'))}
     env.update(HOME=str(machine), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',

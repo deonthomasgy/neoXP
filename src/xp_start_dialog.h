@@ -4,6 +4,7 @@
 #include "files.h"
 #include <cstdio>
 #include <string>
+#include <strings.h>
 #include <vector>
 
 namespace XpStart
@@ -14,6 +15,45 @@ namespace XpStart
 constexpr char HelpTitle[] = "Help and Support - Windows XP Tour";
 constexpr char SearchTitle[] = "Search Results";
 enum Control : unsigned { SearchButton = 1, CloseButton, OpenButton, Query, Directory, List, Status, Text };
+
+// Only called for a successful Explorer launch of the installed Notepad.
+// Its XP file verb may leave spaces unquoted. A shortcut may instead have
+// a relative argument and its own working folder. Never guess a file from
+// separate switches, a device path, a missing file or an external volume.
+inline bool RecentDocument(Files::Session &files, const std::string &line, const char *folder,
+                           char (&path)[260])
+{
+    const auto start = line.find_first_not_of(" \t");
+    if (start == std::string::npos) return false;
+    const auto quoted = line[start] == '"';
+    auto end = quoted ? line.find('"',start+1) : line.find_first_of(" \t",start);
+    if (end == std::string::npos) return false;
+    if (quoted) ++end;
+    if (end == line.size() || (line[end] != ' ' && line[end] != '\t')) return false;
+    auto first = line.find_first_not_of(" \t",end);
+    if (first == std::string::npos) return false;
+    end = line.find_last_not_of(" \t")+1;
+    if (line[first] == '"') {
+        if (end-first < 3 || line[end-1] != '"') return false;
+        ++first;
+        --end;
+    }
+    if (end-first >= sizeof path) return false;
+    auto name = line.substr(first,end-first);
+    if (name.empty() || name.find_first_of("\"*?<>|\r\n") != std::string::npos) return false;
+    if (name.size() < 2 || name[1] != ':') {
+        if (name[0] == '\\' || name[0] == '/' || name[0] == '-') return false;
+        if (folder && *folder) name = std::string(folder) + "\\" + name;
+    }
+    if (name.size() >= sizeof path || files.FullPath(name.c_str(),path) || path[0] != 'C') return false;
+    const auto ext = strrchr(path,'.');
+    if (!ext || (strcasecmp(ext,".txt") && strcasecmp(ext,".log") &&
+                 strcasecmp(ext,".ini") && strcasecmp(ext,".inf"))) return false;
+    unsigned node = 0;
+    if (files.store.Lookup(path,node)) return false;
+    const auto *file = files.store.Get(node);
+    return file && !(file->attributes & (2|4|16|0x400));
+}
 
 inline std::vector<unsigned char> DialogTemplate(bool help)
 {

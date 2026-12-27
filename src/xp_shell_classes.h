@@ -79,6 +79,7 @@ inline constexpr Class Installed[] = {
     {u"{3f6953f0-5359-47fc-bd99-9f2cb95a62fd}", Shell}, // Personal Start Menu
     {u"{5b4dae26-b807-11d0-9815-00c04fd91972}", Shell}, // Menu Band
     Link,
+    {u"{53bd6b4e-3780-4693-afc3-7161c2f3ee9c}", Web}, // MruLongList
     {u"{26fdc864-be88-46e7-9235-032d8ea5162e}", Shell}, // Merged Folder
     {u"{4657278a-411b-11d2-839a-00c04fd918d0}", Shell}, // Shell Drag and Drop helper
     {u"{ecd4fc4f-521c-11d0-b792-00a0c90312e1}", Shell}, // Menu Desk Bar

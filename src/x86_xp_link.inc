@@ -1,4 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+    API_CASE("XPRecentDocument") {
+        // The installed Notepad uses a single command-line document.
+        // Let XP handle the history policy, shortcuts and MRU ordering.
+        const std::string command = ReadString(a[1]);
+        const char *folder = a[7] ? ReadString(a[7]) : "";
+        char path[260]{};
+        if (!XpStart::RecentDocument(files,command,folder,path)) return 0;
+        const unsigned add = ModuleProcedure(FindModule("SHELL32.DLL"),"SHAddToRecentDocs",0);
+        if (!add) return 0;
+        const unsigned text = String(path);
+        if (text) {
+            const unsigned doc[] = {2,text}; // SHARD_PATHA
+            Call(add,doc,2);
+            Free(text);
+        }
+        return 0;
+    }
 // XP's ShellExecute supplies the shortcut name in STARTUPINFO, but Run's
 // current folder may replace the link's working folder during invocation.
 // Ask the installed Shell Link to read a local file, retaining the resolved

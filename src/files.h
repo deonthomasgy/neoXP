@@ -218,6 +218,10 @@ class Session
     // directory of the drive that is being left.
     void Adopt(const char *absolute);
     U Open(const char *path, U access, U share, U disposition, U attributes, U &handle, U &status);
+    // An NT handle opened for metadata and DELETE may name a directory.
+    // Ordinary Win32/HFILE opens retain their file-only access mask.
+    U OpenForDelete(const char *path, U access, U share, bool directory, U &handle);
+    U SetDisposition(U handle, bool remove);
     U Close(U handle);
     U OpenNull(U access, U &handle);
     bool IsNull(U handle) const;
@@ -245,6 +249,8 @@ class Session
     U SetTime(U handle,U index,const TimeStamp&);
 
   private:
+    U OpenInternal(const char *path, U access, U share, U disposition, U attributes,
+                   U &handle, U &status, bool directory, bool can_delete);
     struct Alias {U visible=0,actual=0;} aliases[256];
     Store::OpenFile *Handle(U handle) const;
 };

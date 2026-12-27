@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <utility>
 
 struct Guest {
     struct Memory {
@@ -16,13 +17,14 @@ struct Guest {
     unsigned refs = 1, released = 0, thread = 1, sequence = 0;
     bool busy = false, refuse = false;
     bool blocks[32]{};
+    unsigned sizes[32]{};
     unsigned payload[32]{}, effect = 0;
     struct Clipboard {
         unsigned object = 0, thread = 0, sequence = 0;
         bool setting = false;
     } xp_ole_clipboard;
     static constexpr unsigned GateBase = 0x10000;
-    unsigned FindImport(const char *, const char *) { return 0; }
+    unsigned FindImport(const char *, const char *name) { return !strcmp(name,"XpStreamQuery"); }
     unsigned NewImport(const char *, const char *name, unsigned) { return ApiId(name); }
     unsigned ThreadId() const { return thread; }
     unsigned RegisterMessage(const char *s) const {
@@ -32,6 +34,7 @@ struct Guest {
         assert(n && n<=256);
         for (unsigned i=0; i<32; ++i) if (!blocks[i]) {
             blocks[i] = true;
+            sizes[i] = n;
             return 4096+256*i;
         }
         return 0;
@@ -80,15 +83,60 @@ struct Guest {
         return 0;
     }
     unsigned LocalMemoryApi(ApiName name, const unsigned *a) {
+        if (API_IS(name,"GlobalAlloc")) return Allocate(a[1] ? a[1] : 1);
+        if (API_IS(name,"GlobalLock")) return *a;
+        if (API_IS(name,"GlobalUnlock")) return 0;
+        if (API_IS(name,"GlobalSize")) return sizes[(*a-4096)/256];
+        if (API_IS(name,"GlobalReAlloc")) {
+            assert(a[1]<=256);
+            sizes[(*a-4096)/256] = a[1];
+            return *a;
+        }
         assert(API_IS(name,"GlobalFree"));
         Free(*a);
         return 0;
     }
+    unsigned persisted = 0, restored = 0;
     unsigned Call(unsigned method, const unsigned *args, unsigned count) {
+        if (method==ApiId("XpStreamRead")) return XpExplorerApi("XpStreamRead",args);
+        if (method==ApiId("XpStreamWrite")) return XpExplorerApi("XpStreamWrite",args);
+        if (args[0]==560) {
+            if (method==20 && count==2) {
+                const unsigned clsid[4] = {0xabcde,1,2,3};
+                assert(Store(args[1],clsid,sizeof clsid));
+                return 0;
+            }
+            if (method==21 && count==3) {
+                assert(args[2]==1);
+                Write32(608,persisted);
+                const unsigned io[] = {args[1],608,4,0};
+                return XpExplorerApi("XpStreamWrite",io);
+            }
+            if (method==22 && count==2) {
+                const unsigned io[] = {args[1],612,4,0};
+                auto status = XpExplorerApi("XpStreamRead",io);
+                if (!status) restored = Read32(612);
+                return status;
+            }
+            if (method==23 && count==3) {
+                if (Read32(args[1])!=0x109) return 0x80004002;
+                Write32(args[2],560);
+                ++refs;
+                return 0;
+            }
+            assert(method==24 && count==1 && refs);
+            return --refs;
+        }
         assert(args[0] == 64 && refs);
         if (count==1) {
             assert(method==1 || method==2);
             return method==1 ? ++refs : --refs;
+        }
+        if (count==3 && method==4) {
+            if (Read32(args[1])!=0x10e) return 0x80004002;
+            ++refs;
+            Write32(args[2],args[0]);
+            return 0;
         }
         assert(count == 3 && method == 3);
         assert(Read32(args[1]+8)==1 && Read32(args[1]+12)==~0u && Read32(args[1]+16)==1);
@@ -102,6 +150,14 @@ struct Guest {
     }
     unsigned XpExplorerApi(ApiName name, const unsigned *a) {
         switch (name.id) {
+#include "x86_xp_stream.inc"
+#include "x86_xp_persist.inc"
+        API_CASE("CoCreateInstance")
+            assert(!a[1] && a[2]==1 && Read32(a[3])==0x109);
+            if (Read32(a[0])!=0xabcde) return 0x80040154;
+            Write32(a[4],560);
+            ++refs;
+            return 0;
 #include "x86_xp_clipboard.inc"
         API_CASE("ReleaseStgMedium")
             assert(Read32(*a)==1 && !Read32(*a+8));
@@ -120,6 +176,7 @@ struct Guest {
 int main() {
     Guest g;
     g.Write32(64,128);
+    g.Write32(128,4);
     for (unsigned i=1; i<=3; ++i) g.Write32(128+4*i,i);
     assert(g.Run("OleGetClipboard",16383)==0x80070057);
     assert(g.Run("OleSetClipboard",1024)==0x80070057);
@@ -176,5 +233,57 @@ int main() {
     assert(!g.Run("OleSetClipboard",0) && !g.payload[15] && !g.effect);
     for (unsigned p : {en,clone,obj}) assert(!g.Run("ClipRelease",p));
     for (bool used : g.blocks) assert(!used);
+    // Explorer transfers selected files to a worker using a private stream.
+    // The source apartment and the session clipboard can change immediately.
+    assert(g.Store(192,iid,sizeof iid));
+    g.thread = 1;
+    g.payload[13] = 987;
+    const unsigned sequence = g.sequence;
+    assert(!g.Run("CoMarshalInterThreadInterfaceInStream",192,64,32));
+    assert(g.refs==1 && g.sequence==sequence && g.payload[13]==987);
+    ++g.sequence;
+    g.thread = 2;
+    assert(!g.Run("CoGetInterfaceAndReleaseStream",g.Read32(32),192,36));
+    const unsigned snapshot = g.Read32(36);
+    assert(!g.Run("ClipEnumFormats",snapshot,1,40));
+    const unsigned formats = g.Read32(40);
+    assert(!g.Run("ClipNext",formats,2,256,28) && g.Read32(28)==2);
+    assert(!g.Run("ClipRelease",formats));
+    for (unsigned i=0; i<2; ++i) {
+        assert(!g.Run("ClipGetData",snapshot,256,400));
+        assert(g.Read32(g.Read32(404))==123);
+        g.Write32(g.Read32(404),999);
+        g.Free(g.Read32(404));
+    }
+    assert(!g.Run("ClipRelease",snapshot));
+    g.thread = 1;
+    assert(!g.Run("CoMarshalInterThreadInterfaceInStream",192,64,32));
+    g.Write32(192,0x103);
+    assert(g.Run("CoGetInterfaceAndReleaseStream",g.Read32(32),192,36)==0x80004002 && !g.Read32(36));
+    assert(g.Run("CoMarshalInterThreadInterfaceInStream",192,64,32)==0x80004002 && !g.Read32(32));
+    assert(g.refs==1 && g.payload[13]==987);
+    for (bool used : g.blocks) assert(!used);
+    // XP serializes shell objects when opening a folder in Explore mode.
+    // Use a real HGLOBAL stream and guest IPersistStream methods.
+    g.Write32(560,576);
+    for (auto pair : {std::pair<unsigned,unsigned>{0,23},{2,24},{3,20},{5,22},{6,21}})
+        g.Write32(576+4*pair.first,pair.second);
+    g.Write32(192,0x109);
+    assert(!g.Run("CreateStreamOnHGlobal",0,1,44));
+    const unsigned stream = g.Read32(44);
+    g.persisted = 4789;
+    assert(!g.Run("OleSaveToStream",560,stream));
+    assert(g.Run("OleLoadFromStream",stream,192,40)==0x8003001e && !g.Read32(40));
+    const unsigned rewind[] = {stream,0,0,0,0};
+    assert(!g.XpExplorerApi("XpStreamSeek",rewind));
+    assert(!g.Run("OleLoadFromStream",stream,192,40) && g.restored==g.persisted && g.Read32(40)==560);
+    const unsigned instance = 560;
+    assert(g.refs==2 && g.Call(24,&instance,1)==1);
+    assert(!g.XpExplorerApi("XpStreamSeek",rewind));
+    g.Write32(192,0x555);
+    assert(g.Run("OleLoadFromStream",stream,192,40)==0x80004002 && !g.Read32(40) && g.refs==1);
+    assert(!g.Run("XpStreamRelease",stream));
+    for (bool used : g.blocks) assert(!used);
+    puts("PASS XP stream persistence, independent worker clipboard and reference counts");
     puts("PASS XP OLE clipboard formats, copies, ownership, enumeration, flush and stale data");
 }
