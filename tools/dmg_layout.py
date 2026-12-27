@@ -98,7 +98,9 @@ def build(app, target):
         'show_sidebar': False,
         'show_icon_preview': False,
         'arrange_by': None,
-        'hide_extensions': [app.name],
+        # Let Finder handle the .app extension. Asking dmgbuild to hide
+        # it runs SetFile on the signed bundle and adds com.apple.FinderInfo,
+        # which breaks strict signature verification on the mounted image.
     }
     target.unlink(missing_ok=True)
     import os
