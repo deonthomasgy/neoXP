@@ -16,6 +16,10 @@
 
 namespace HostMenu
 {
+#ifdef __APPLE__
+// The neoXP icon at the dimensions of the guest System Properties bitmap.
+std::vector<unsigned char> XpOemLogo();
+#endif
 enum class Action
 {
     Reboot,       // Machine > Restart

@@ -54,6 +54,7 @@ struct CaptionEnvironment
     HWND window = 0; // the window being painted; its process resolves icon handles
     Gdi::HDC dc = 0;
     const unsigned *colors = nullptr;
+    bool themed = false, shadow = false;
     static constexpr U Dither = 0x1000;
     bool ok = true;
     static U Native(U rgb) { return Gdi::RGB(rgb >> 16, rgb >> 8, rgb); }
@@ -87,6 +88,7 @@ struct CaptionEnvironment
     bool CachedGradient(U, Win98Caption::Rect, U) { return false; }
     void Fill(U, Win98Caption::Rect r, U brush)
     {
+        if (themed && (brush == 2 || brush == 3)) return;
         if (brush == Dither)
         {
             for (int y = r.top; y < r.bottom; ++y)
@@ -107,6 +109,11 @@ struct CaptionEnvironment
     {
         if (!s || !n || r.right <= r.left)
             return;
+        if (shadow) {
+            const auto color = Gdi::SetTextColor(dc,Gdi::RGB(0,45,151));
+            Gdi::TextOutA(dc,x+1,y+1,s,(int)n);
+            Gdi::SetTextColor(dc,color);
+        }
         Gdi::TextOutA(dc, x, y, s, (int)n);
     }
     void Ellipsis(U, const char *s, U n, Win98Caption::Rect r, U, int margin)
@@ -200,6 +207,7 @@ void PaintCaption(HWND h, const Window &w, Gdi::POINT p)
     // MDI child) and a frame its thread paints with the frame-on bit, which
     // WM_NCACTIVATE sets (CaptionActive).
     const bool active = CaptionActive(h, w);
+    if (XpLuna::enabled) LunaFrame(w,p,active);
     const unsigned *colors = Win98Frame::SystemColors();
     const int save = Gdi::SaveDC(screen);
     if (!save) { dirty = true; return; }
@@ -238,8 +246,9 @@ void PaintCaption(HWND h, const Window &w, Gdi::POINT p)
     // only the part it writes text into. With gradient captions that part
     // ends in COLOR_GRADIENT(IN)ACTIVECAPTION, and Win98 shows the buttons on
     // that colour, not on the gradient's dark start.
-    const bool gradient = settings.gradient_captions && state.depth > 8 && !JournalPlaybackQuiet();
-    Fill(title, colors[gradient ? (active ? 27 : 28) : (active ? 2 : 3)]);
+    const bool gradient = !XpLuna::enabled && settings.gradient_captions && state.depth > 8 && !JournalPlaybackQuiet();
+    if (XpLuna::enabled) Gdi::SetBkMode(screen,1);
+    else Fill(title, colors[gradient ? (active ? 27 : 28) : (active ? 2 : 3)]);
     Win98Caption::Args args;
     args.window = h;
     args.dc = screen;
@@ -251,6 +260,8 @@ void PaintCaption(HWND h, const Window &w, Gdi::POINT p)
     e.window = h;
     e.dc = screen;
     e.colors = colors;
+    e.themed = XpLuna::enabled;
+    e.shadow = e.themed && active;
     Win98Caption::Draw(e, state, args, band);
     // The system menu is the one item of a menu bar of its own, and while the
     // menu mode of the bar has it selected, MNInvertItem draws
@@ -273,7 +284,8 @@ void PaintCaption(HWND h, const Window &w, Gdi::POINT p)
         unsigned drawn = slot.state;
         if (w.pressed_hit == slot.hit && w.pressed_inside)
             drawn |= Win98Frame::Pushed;
-        Win98Frame::DrawFrameControl(screen, &box, Win98Frame::Caption, drawn);
+        if (!XpLuna::enabled || !LunaCaptionButton(box,drawn,active))
+            Win98Frame::DrawFrameControl(screen, &box, Win98Frame::Caption, drawn);
     }
 }
 

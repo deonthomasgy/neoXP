@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "../src/profile_files.h"
+#include "../src/neo98_oem_logo.h"
+#include "host_xp.h"
 #include <cassert>
 #include <cstring>
 #include <cstdio>
@@ -33,4 +35,31 @@ int main(){Files::Store disk;Files::Session caller(disk);ProfileFiles::Service s
 #endif
   assert(String(oem->text,oem->size,general,model,nullptr,out,sizeof out)==strlen(machine)&&!strcmp((char*)out,machine));
   assert(String(oem->text,oem->size,support,line,nullptr,out,sizeof out)==strlen("See README.md for project information.")&&!strcmp((char*)out,"See README.md for project information."));}
+ // Switching host metadata replaces the complete file and invalidates the
+ // profile cache. The support text identifies the runtime separately.
+ assert(service.SyncOemInfo(HostXP::OemInfo));
+ assert(!service.SyncOemInfo(HostXP::OemInfo));
+ {
+  auto *oem=service.Acquire("C:\\WINDOWS\\SYSTEM\\OEMINFO.INI",false,8001,caller);
+  assert(oem);
+  unsigned char general[]="General",manufacturer[]="Manufacturer",model[]="Model";
+  assert(String(oem->text,oem->size,general,manufacturer,nullptr,out,sizeof out));
+  assert(!strcmp((char*)out,"neoXP"));
+  assert(String(oem->text,oem->size,general,model,nullptr,out,sizeof out));
+  assert(!strcmp((char*)out,"Native compatibility host"));
+  unsigned char support[]="Support Information",line[]="Line3";
+  assert(String(oem->text,oem->size,support,line,nullptr,out,sizeof out));
+  assert(strstr((char*)out,"XP Explorer")&&strstr((char*)out,"Windows Me compatibility libraries"));
+ }
+ assert(service.SyncOemInfo());
+ assert(!service.SyncOemInfo());
+ // A shorter, damaged bitmap is never written over a working one.
+ assert(service.SyncOemLogo());
+ unsigned char logo[Neo98OemLogo::Bytes]={};
+ Neo98OemLogo::WriteHeader(logo);
+ assert(!service.SyncOemLogo(logo,sizeof logo-1));
+ assert(!service.SyncOemLogo());
+ assert(service.SyncOemLogo(logo,sizeof logo));
+ assert(!service.SyncOemLogo(logo,sizeof logo));
+ assert(service.SyncOemLogo());
  puts("PROFILE Files/cache PASS: private/default routing, two slots, 5s reload, persistence, shared-volume writes, readonly, missing parents, OEM information");}

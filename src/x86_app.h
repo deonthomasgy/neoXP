@@ -3,6 +3,7 @@
 #include "fiber.h"
 #include "x86_state.h"
 #include "api_name.h"
+#include "xp_scm.h"
 #include "win98_selector_table.h"
 #include "pe32.h"
 #include "registry.h"
@@ -795,6 +796,19 @@ private:
     // Writes " at <address>..." with the native page state behind it.
     unsigned DescribeMemoryFault(char *, unsigned);
     static bool Resolve(void *, const char *, const char *, unsigned, unsigned *);
+    unsigned XpNtImport(const char *, const char *, unsigned);
+    unsigned XpNtApi(ApiName, const unsigned *);
+    unsigned XpScmImport(const char *, const char *, unsigned);
+    unsigned XpScmApi(ApiName, const unsigned *);
+    unsigned XpCrtImport(const char *, const char *, unsigned);
+    unsigned XpCrtApi(ApiName, const unsigned *);
+    XpScm::Handles xp_scm{};
+    unsigned XpExplorerImport(const char *, const char *, unsigned);
+    unsigned XpExplorerApi(ApiName, const unsigned *);
+    struct XpTaskMetrics {
+        unsigned toolbar = 0;
+        unsigned values[6] = {};
+    } xp_task_metrics;
     bool NativeProcedure(const char *, const char *, unsigned, unsigned *, bool allow_missing);
     bool NativeModule(const char *) const;
     // Win98 module search over the mounted tree; src/x86_modules.cpp.
@@ -4171,7 +4185,7 @@ private:
         RouteShellIconCache, RouteShellPolicy, RouteRegisterShell, RouteCommonControl, RouteShellStopwatch,
         RouteShellModule, RouteShellOs, RouteShellThread, RouteShellRegistry, RouteShellPathSyntax,
         RouteShellSearch, RoutePath, RouteCommonInit, RouteDisplayDriver, RouteOpenGL, RouteGlide,
-        RouteDxDriver
+        RouteDxDriver, RouteXpExplorer, RouteXpNt, RouteXpScm, RouteXpCrt
     };
     struct Import
     {
@@ -4730,6 +4744,7 @@ private:
     struct EditHandle
     {
         unsigned hwnd, memory;
+        bool blocked = false; // An XP document the ANSI edit cannot display safely.
     } edit_handles[64] = {};
     // The staging slots ReadString hands out. A slot is made when it is first
     // needed and holds as much as an edit control of this port does, because a

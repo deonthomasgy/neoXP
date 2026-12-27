@@ -1118,6 +1118,11 @@ unsigned Application::ApplyDisplayMode(int width, int height, int depth, unsigne
         if (desktop_changed) User::SetDesktopMode(desktop_width, desktop_height, desktop_depth);
         return ChangeFailed;
     }
+    // USER caches a stretched wallpaper at the old monitor size. Recreate
+    // it at the new size before Explorer repaints, also on a rejected resize.
+    // The refresh sentinel leaves centered and tiled bitmaps alone.
+    if (xp_compatibility && !(flags & ChangeFullScreen) && (width != current_width || height != current_height))
+        SetDesktopWallpaper(nullptr, 0xfffffffeu);
     DriverTrace("display mode", unsigned(width) << 16 | unsigned(height));
     RepositionTopLevel(old_monitor, old_work, (flags & ChangeFullScreen) != 0);
     // hands WM_DISPLAYCHANGE to the recipient walk with the

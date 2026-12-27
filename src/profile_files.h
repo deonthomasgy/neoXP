@@ -20,9 +20,9 @@ class Service:public Win98Profile::MutationEnvironment {
  // machine Win98 was installed on are written as the port's. True
  // when the file was changed.
  bool SyncHardware();
- bool SyncOemInfo();
- // OEMLOGO.BMP beside it, the NEO98 icon (src/neo98_oem_logo.h).
- bool SyncOemLogo();
+ // Default to the NEO98 profile; other hosts can supply their own OEM files.
+ bool SyncOemInfo(const char *info = nullptr);
+ bool SyncOemLogo(const unsigned char *bitmap = nullptr, unsigned size = 0);
 };
 Service&System();
 }

@@ -9,7 +9,10 @@ unsigned Application::DateTimeFormatApi(ApiName name,const unsigned*a)
     if(!InitializeNls())return 0;
     U locale=Win98SystemLocale::ResolveLocale(a[enumeration?1:0],system_locale.system,[this]{return UserDefaultLocale();});
     const U flags=a[enumeration?2:1];
-    const U calendar=date?Win98Locale::LocaleCalendar(locale,(flags&4)!=0):1;
+    U calendar=date?Win98Locale::LocaleCalendar(locale,(flags&4)!=0):1;
+    // The imported English XP locale may have a date picture but no
+    // calendar ID in the 9x table. Its default calendar is Gregorian.
+    if(!calendar && xp_compatibility && (locale & 0x3ff) == 9 && !(flags & 4)) calendar=1;
     const bool convertible=Win98Locale::SystemInfo(locale,1)!=nullptr;
     // An explicit alternate calendar is selected from the binary locale
     // record before ANSI conversion. This permits numeric dates

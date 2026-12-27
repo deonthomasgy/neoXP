@@ -9,6 +9,7 @@
 // change journal goes on top as before. docs/BUILDING.md.
 #pragma once
 #include "legacy_data.h"
+#include "host_xp_registry.h"
 #include "../src/files.h"
 #include "../src/registry.h"
 #include "../src/win98_version_info.h"
@@ -40,27 +41,49 @@ inline bool ReadGuestFile(Files::Session &session, const char *path, std::vector
 // Call once after the drives are mounted and the journal is attached, before
 // anything else uses the registry. Builds the store and reports what it
 // started from; false when the hives are missing or do not decode.
-inline bool Start(FILE *output = stdout)
+inline bool Start(FILE *output = stdout, bool xp_profile = false, bool xp_only = false)
 {
     std::vector<unsigned char> system, user, netamd, netcli;
     Registry::Hives hives;
+    XpNt::Profile nt;
+    XpNt::version = {};
+    XpNt::service_count = 0;
+    XpNt::computer_name[0] = 0;
+    hives.xp_profile = xp_profile;
     {
         Files::Session session(Files::System());
-        const bool found = ReadGuestFile(session, "C:\\WINDOWS\\SYSTEM.DAT", system) &&
-                           ReadGuestFile(session, "C:\\WINDOWS\\USER.DAT", user);
+        const bool found = xp_only || (ReadGuestFile(session, "C:\\WINDOWS\\SYSTEM.DAT", system) &&
+                           ReadGuestFile(session, "C:\\WINDOWS\\USER.DAT", user));
         if (found)
         {
             hives.system = system.data();
             hives.system_size = unsigned(system.size());
             hives.user = user.data();
             hives.user_size = unsigned(user.size());
-            if (ReadGuestFile(session, "C:\\WINDOWS\\INF\\NETAMD.INF", netamd) &&
+            if (!xp_only && ReadGuestFile(session, "C:\\WINDOWS\\INF\\NETAMD.INF", netamd) &&
                 ReadGuestFile(session, "C:\\WINDOWS\\INF\\NETCLI.INF", netcli))
             {
                 hives.netamd = netamd.data();
                 hives.netamd_size = unsigned(netamd.size());
                 hives.netcli = netcli.data();
                 hives.netcli_size = unsigned(netcli.size());
+            }
+            if (xp_profile) {
+                HostXpRegistry::Bytes file;
+                if (ReadGuestFile(session,"C:\\WINDOWS\\system32\\config\\software",file) &&
+                    HostXpRegistry::Software(file,nt)) {
+                    if (ReadGuestFile(session,"C:\\WINDOWS\\system32\\config\\system",file))
+                        HostXpRegistry::System(file,nt);
+                    if (xp_only && !XpNt::service_count) return false;
+                    hives.nt = &nt;
+                    XpNt::version = nt.version;
+                    fprintf(output,"neoXP NT registry: version %u.%u.%u SP%u, %u settings\n",
+                            nt.version.major,nt.version.minor,nt.version.build,nt.version.sp_major,nt.count);
+                    fprintf(output,"neoXP NT services: %u installed entries (read-only)\n",XpNt::service_count);
+                } else {
+                    fprintf(output,"neoXP NT registry: XP installation details are unavailable\n");
+                    if (xp_only) return false;
+                }
             }
             Registry::StartFrom(&hives);
         }
@@ -70,7 +93,7 @@ inline bool Start(FILE *output = stdout)
     const unsigned error = Registry::SystemInitializationError();
     static const char *const sources[] = {"nothing", "image", "hives C:\\WINDOWS\\SYSTEM.DAT C:\\WINDOWS\\USER.DAT"};
     fprintf(output, "NEO98 HOST registry starts from %s keys=%u values=%u lan=%u error=%u\n",
-           sources[store.start.source < 3 ? store.start.source : 0], store.start.keys, store.start.values,
+           xp_only ? "XP SYSTEM and SOFTWARE" : sources[store.start.source < 3 ? store.start.source : 0], store.start.keys, store.start.values,
            store.start.network ? 1u : 0u, error);
     fflush(output);
     return store.start.source == 2 && !error;

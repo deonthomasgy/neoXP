@@ -66,7 +66,16 @@ struct MemoryJournal final : Registry::Storage
         bytes.insert(bytes.end(), (const unsigned char *)data, (const unsigned char *)data + size);
     }
 };
-static bool journal_text(const Registry::Hives &hives)
+static bool display_size(Registry::Store &store, const char *expected)
+{
+    unsigned key = 0;
+    bool created = false;
+    const Registry::Value *v = nullptr;
+    return !store.Open(store.roots[5], "Display\\Settings", false, key, created) &&
+           !store.Query(key, "Resolution", v) && v && v->type == 1 && v->size == strlen(expected) + 1 &&
+           !memcmp(v->data, expected, v->size);
+}
+static bool journal_text(Registry::Hives hives)
 {
     MemoryJournal journal;
     journal.bytes.assign((const unsigned char *)"NEO98REG1", (const unsigned char *)"NEO98REG1" + 9);
@@ -76,14 +85,35 @@ static bool journal_text(const Registry::Hives &hives)
     journal.Value(key, "Ended", 1, "ended", 6);
     const unsigned char binary[3] = {1, 2, 3};
     journal.Value(key, "Binary", 3, binary, 3);
+    // An XP host selects a different initial resolution. The guest's saved
+    // display mode still takes precedence when the journal is replayed.
+    hives.xp_profile = true;
+    XpNt::Profile nt;
+    nt.values[0] = {R"(System\CurrentControlSet\Control\IDConfigDB)", "CurrentConfig", "\2", 4};
+    nt.values[1] = {R"(System\CurrentControlSet\Control\IDConfigDB\Hardware Profiles\0002)",
+                    "FriendlyName", "Profile 2"};
+    nt.count = 2;
+    hives.nt = &nt;
+    journal.Value("HKEY_LOCAL_MACHINE\\Config\\0001\\Display\\Settings", "Resolution", 1, "1152,864", 9);
     Registry::StartFrom(&hives);
     Registry::Store store;
     Registry::StartFrom(nullptr);
+    const bool seeded = display_size(store, "1024,768");
     Registry::Attach(&journal);
     const unsigned restored = Registry::Restore(store);
     Registry::Attach(nullptr);
     unsigned instance = 0;
-    bool created = false, okay = !restored && !store.Open(store.roots[2], "Enum\\Network\\NETBEUI\\0000", false, instance, created);
+    bool created = false, okay = !restored && seeded && display_size(store, "1152,864") &&
+                                 !store.Open(store.roots[2], "Enum\\Network\\NETBEUI\\0000", false, instance, created);
+    // The active XP profile is a DWORD. The label is a terminated REG_SZ.
+    unsigned config = 0;
+    const Registry::Value *v = nullptr;
+    okay = okay && !store.Open(store.roots[2], nt.values[0].path, false, config, created) &&
+           !store.Query(config, "CurrentConfig", v) && v && v->type == 4 && v->size == 4 &&
+           !memcmp(v->data, "\2\0\0\0", 4) &&
+           !store.Open(store.roots[2], nt.values[1].path, false, config, created) &&
+           !store.Query(config, "FriendlyName", v) && v && v->type == 1 && v->size == 10 &&
+           !memcmp(v->data, "Profile 2", 10);
     struct Expect { const char *name; unsigned size; const char *data; } expected[] = {
         {"Driver", 14, "NetTrans\\0000"}, {"Expand", 9, "%windir%"}, {"Ended", 6, "ended"}, {"Binary", 3, "\1\2\3"}};
     for (const auto &e : expected)
@@ -247,7 +277,7 @@ int main(int argc, char **argv)
                decoded.start.keys, decoded.start.values, decoded.start.network ? 1u : 0u);
         okay = image.start.source == 1 && decoded.start.source == 2 && !image.import_error && !decoded.import_error &&
                decoded.start.network == !windows95 && image.start.keys == decoded.start.keys &&
-               image.start.values == decoded.start.values;
+               image.start.values == decoded.start.values && display_size(decoded, "800,600");
         if (me)
         {
             // Windows Me Setup imports CLASSES.DAT separately (setup_winme.class_records).

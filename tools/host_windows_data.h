@@ -275,6 +275,7 @@ inline bool icon(const Bytes &data, unsigned *out, unsigned width) {
 
 } // namespace HostWindowsData
 #include "host_windows_locale.h"
+#include "host_xp_standalone.h"
 namespace HostWindowsData {
 // Read must resolve a guest path through the mounted volume, including overlays.
 // Fail closed: no guest or renderer may run after an unsuccessful import.

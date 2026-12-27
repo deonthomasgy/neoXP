@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native RAM-volume and dialog providers. Included in x86_find.cpp.
 namespace {
-constexpr unsigned FileDialogToken=0x71000012;
+constexpr unsigned FileDialogToken=XpRuntime::FileDialogToken;
 struct FileDialogFrame{
  Application*app;FileDialogFrame*next;unsigned ofn,hwnd=0,hook_window=0,scratch=0,thread=0;
  bool save,cancelled=false,initializing=true,closing=false,fixed_extension=false;
@@ -148,15 +148,23 @@ unsigned Application::BuildFileDialog(unsigned ofn,bool save){
  auto*held=new FileDialogFrame(this,ofn,save);auto&frame=*held;
  struct Release{FileDialogFrame*frame;~Release(){delete frame;}}release{held};
  frame.scratch=Allocate(4096);if(!frame.scratch){CommonDialogError(9);return 0;}
- unsigned bytes=0;const unsigned char*resource=CommonResource(5,1547,bytes);if(!resource||bytes!=524){Free(frame.scratch);CommonDialogError(6);return 0;}
- unsigned char copy[524];memcpy(copy,resource,bytes);
+ unsigned bytes=0;const unsigned char*resource=CommonResource(5,1547,bytes);
+ if(!resource||(!XpRuntime::standalone&&bytes!=524)){Free(frame.scratch);CommonDialogError(6);return 0;}
+ unsigned char copy[524];
  // Original geometry/text are retained. The native RAM directory list replaces
  // the hidden shell-view placeholder; the location combo uses ordinary rows.
- unsigned style=0x50910101;memcpy(copy+160,&style,4);style=0x50210203;memcpy(copy+104,&style,4);
+ if(!XpRuntime::standalone){
+  memcpy(copy,resource,bytes);
+  unsigned style=0x50910101;memcpy(copy+160,&style,4);style=0x50210203;memcpy(copy+104,&style,4);
+  resource=copy;
+ }
  const bool kept=gate&&PushHostFrame(HostFileDialog,0,0);
  if(kept)GiveTail(TailRecord);
- unsigned hwnd=CreateDialogTemplate(copy,bytes,owner,FileDialogToken,ofn,true,CommonInstance);
+ const unsigned previous=XpRuntime::standalone?User::GetFocus():0;
+ unsigned hwnd=CreateDialogTemplate(resource,bytes,owner,FileDialogToken,ofn,true,CommonInstance);
  if(!hwnd||state==Failed){if(kept)PopHostFrame();Free(frame.scratch);return 0;}
+ if(previous&&owner&&User::Parent(previous)==owner)
+  if(auto*dialog=FindDialog(hwnd))dialog->previous_focus=previous;
  frame.hwnd=hwnd;
  if(kept)threads[current_thread].host_frames[threads[current_thread].host_frame_count-1].a=hwnd;
  unsigned result=RunModal(hwnd,kept);if(kept)PopHostFrame();
@@ -179,7 +187,13 @@ void Application::DiscardSavedFileDialogs(){
 unsigned Application::FileDialogMessage(unsigned hwnd,unsigned message,unsigned wp,unsigned lp){
  auto*f=FileFrame(this,hwnd,message==0x110);if(!f)return 0;FileDialogEnvironment e{*this,*f};
  if(message==2){if(auto*d=FindDialog(hwnd)){if(!d->ended){d->ended=true;d->result=0;}}return 0;}
- if(message==0x110){if(!e.Initialize()){if(User::IsWindow(hwnd))EndDialog(hwnd,0);return 1;}SetFocus(User::GetDlgItem(hwnd,1152));return 0;}
+ if(message==0x110){
+  if(!e.Initialize()){if(User::IsWindow(hwnd))EndDialog(hwnd,0);return 1;}
+  const unsigned edit=User::GetDlgItem(hwnd,1152);
+  SetFocus(edit);
+  if(XpRuntime::standalone)Send(edit,0xb1,0,~0u); // EM_SETSEL over the suggested name
+  return 0;
+ }
  if(message==0x10){f->cancelled=true;Win98FileDialog::Close(e,f->ofn,0);return 1;}
  if(message==0x111){unsigned id=wp&65535,code=wp>>16;
   if(id==2){f->cancelled=true;Win98FileDialog::Close(e,f->ofn,0);return 1;}

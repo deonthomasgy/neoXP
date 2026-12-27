@@ -499,6 +499,15 @@ unsigned Application::LaunchChild(const unsigned *a,const char *override_applica
     char given[260];strcpy(given,token);
     const char*part=strrchr(token,'\\');part=part?part+1:token;
     if(!strchr(part,'.')){if(strlen(token)+4>=sizeof token){last_error=206;return 0;}strcat(token,".exe");}
+    // The shell uses the 9x path even on a profile with the installed XP
+    // helpers. Resolve the image, leaving the caller's command line intact.
+    if (xp_compatibility) {
+        if (const char *target = XpCompat::InstalledHelper(token)) {
+            unsigned index = 0;
+            if (!files.store.Lookup(target,index) && !(files.store.Get(index)->attributes & 0x10))
+                strcpy(token,target);
+        }
+    }
     char path[260]{};unsigned node=0;bool found=false;
     auto candidate=[&](const char*prefix){char text[520];if(prefix&&*prefix)snprintf(text,sizeof text,"%s\\%s",prefix,token);else snprintf(text,sizeof text,"%s",token);if(files.FullPath(text,path))return false;unsigned err=files.store.Lookup(path,node);return !err&&!(files.store.Get(node)->attributes&0x10);};
     if(strchr(token,'\\')||strchr(token,'/')||strchr(token,':'))found=candidate(nullptr);
@@ -516,6 +525,9 @@ unsigned Application::LaunchChild(const unsigned *a,const char *override_applica
         last_error=2;return 0;
     }
     if(strlen(path)>=sizeof program_name){last_error=206;return 0;}
+    if (xp_compatibility && log && XpCompat::SystemLauncher(path))
+        log(XpCompat::Launcher(path) ? "neoXP resolved SYSTEM32\\RUNDLL32.EXE" :
+                                       "neoXP resolved SYSTEM32\\CONTROL.EXE");
     const auto*file=files.store.Get(node);
     // An empty batch file is still a batch file: Win98 opens a DOS window
     // that runs no line and ends. Any other empty file is no image.

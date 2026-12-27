@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "x86_app.h"
+#include "xp_runtime.h"
 #include "win98_shell_registry.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -318,7 +319,7 @@ struct Application::ShellIconCacheEnvironment:ShellRegistryEnvironment {
  U Destroy(U list){const U a[]={list};return app.ImageApi("ImageList_Destroy",a);}
  U Background(U list,U color){const U a[]={list,color};return app.ImageApi("ImageList_SetBkColor",a);}
  U Color(U index){const U a[]={index};return app.Api("GetSysColor",a);}
- void ModuleFilename(char*out,U n){snprintf(out,n,"C:\\WINDOWS\\SYSTEM\\SHELL32.DLL");}
+ void ModuleFilename(char*out,U n){snprintf(out,n,"%s",XpRuntime::ShellResource());}
  U LoadResource(U id,U x,U y,U flags){return app.ShellBuiltinIcon(id,x,y,flags);}
  U IconLocation(char*text){U address=app.String(text);if(!address)return 0;const U a[]={address};U result=app.ShellPathSyntaxApi("PathParseIconLocationA",a);const char*after=app.ReadString(address);memcpy(text,after,strlen(after)+1);app.Free(address);return result;}
  void Extract(const char*path,U resource,U cx,U cy,U flags,U &large,U &small){app.ShellExtractIconPair(path,resource,cx,cy,flags,large,small);}

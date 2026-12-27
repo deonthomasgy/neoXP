@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Synthetic strips and guest commands only. No installed Windows resources.
+#include "xp_luna_panel.h"
+#include "x86_xp_compat.h"
+#include <cassert>
+
+using namespace XpLuna;
+
+int main()
+{
+    unsigned char bmp[96] = {};
+    auto put = [&](int at, unsigned value) {
+        for (int i=0; i<4; ++i) bmp[at+i] = (value >> (8*i)) & 255;
+    };
+    put(0,40); put(4,1); put(8,2); put(12,(24<<16)|1);
+    put(40,0xabcdef); put(44,0x123456);
+    Image im;
+    for (unsigned bytes=0; bytes<48; ++bytes) assert(!im.Open(bmp,bytes,2));
+    assert(!im.Open(nullptr,48,2) && !im.Open(bmp,48,0) && !im.Open(bmp,48,3));
+    assert(im.Open(bmp,48,2) && im.height == 1 && im.pitch == -4);
+    assert(im.Pixel(0,0,1,1,0) == 0xff123456);
+    assert(im.Pixel(0,0,1,1,1) == 0xffabcdef);
+    put(8,-2); put(12,(32<<16)|1); put(40,0x42abcdef);
+    assert(im.Open(bmp,48,2) && im.pitch == 4 && im.Pixel(0,0,1,1,0) == 0x42abcdef);
+    put(8,0x80000000u);
+    assert(!im.Open(bmp,48,1) && !im.bits);
+    put(4,4); put(8,1); put(12,(4<<16)|1);
+    put(32,17);
+    assert(!im.Open(bmp,sizeof bmp,1));
+    put(32,3); put(40,0xff00ff); put(44,0xfe3210); put(48,0x207089);
+    bmp[52]=0x01; bmp[53]=0x2f;
+    assert(!im.Open(bmp,55,1));
+    assert(im.Open(bmp,56,1,1,1));
+    assert(!im.Pixel(0,0,4,1,0) && !im.Pixel(3,0,4,1,0));
+    assert(im.Pixel(1,0,4,1,0) == 0xfffe3210 && im.Pixel(2,0,4,1,0) == 0xff207089);
+    put(12,(8<<16)|1); bmp[52]=2;
+    assert(im.Open(bmp,56,1) && im.Pixel(0,0,4,1,0) == 0xff207089);
+    put(16,1);
+    assert(!im.Open(bmp,sizeof bmp,1));
+    for (int size=1; size<=100; ++size) {
+        int previous = -1;
+        for (int x=0; x<size; ++x) {
+            const int n = Image::Axis(x,size,16,6,7);
+            assert(n >= previous && n < 16);
+            if (size >= 13 && x < 6) assert(n == x);
+            if (size >= 13 && size-x <= 7) assert(n == 16-(size-x));
+            previous = n;
+        }
+    }
+    assert(!Lookup(panel_handle,1));
+    start_panel = true;
+    assert(!Lookup(0,0) && !Lookup(panel_handle,11));
+    assert(Lookup(panel_handle,4)->width + panel[6].width == panel[0].width);
+    assert(panel[1].height + panel[4].height + panel[2].height + panel[8].height == panel[0].height);
+    assert(panel[4].height + panel[2].height == panel[6].height);
+    TaskBand band;
+    band.Button(1,160); band.Button(1,320); band.Erase(1,0,100);
+    assert(band.right == 320);
+    band.Erase(1,160,500);
+    assert(band.right == 160);
+    band.Button(2,90);
+    assert(band.right == 90);
+    band.Erase(2,-4,500);
+    band.Prepare(2,15,0,0x402);
+    assert(band.Edge(2,15,0,2,160,28,true) == 0x402);
+    assert(band.right == 160);
+    assert(!band.ClassicFill(1,15,2,4,156,22) && !band.ClassicFill(2,16,2,4,156,22));
+    assert(band.ClassicFill(2,15,2,4,156,22) && !band.ClassicFill(2,15,2,4,156,22));
+    band.Prepare(2,15,0,0x402);
+    assert(!band.Edge(2,15,160,2,320,28,true));
+    assert(!band.ClassicFill(2,15,162,4,150,22));
+    band.Edge(2,15,0,2,160,28,false);
+    assert(!band.ClassicFill(2,15,2,4,156,22));
+    band.Erase(2,0,500);
+    assert(!band.right);
+
+    constexpr char launcher[] = R"(C:\WINDOWS\rundll32.exe)";
+    constexpr char verb[] = "rundll32 shell32.dll,Control_RunDLL ";
+    using XpCompat::PanelCommand;
+    assert(XpCompat::InstalledHelper(launcher) == XpCompat::Rundll);
+    assert(XpCompat::InstalledHelper("RUNDLL32.EXE") == XpCompat::Rundll);
+    assert(XpCompat::InstalledHelper("control.exe") == XpCompat::Control);
+    assert(XpCompat::InstalledHelper(R"(C:\windows\CONTROL.exe)") == XpCompat::Control);
+    assert(!XpCompat::InstalledHelper(R"(D:\Tools\CONTROL.exe)") && !XpCompat::InstalledHelper(nullptr));
+    assert(XpCompat::SystemLauncher(XpCompat::Control) && XpCompat::SystemLauncher(XpCompat::Rundll));
+    assert(!XpCompat::SystemLauncher(launcher) && !XpCompat::Launcher(XpCompat::Control));
+    assert(XpCompat::PreferInstalledLibrary(R"(C:\WINDOWS\explorer.exe)", "CABINET.dll"));
+    assert(XpCompat::PreferInstalledLibrary(XpCompat::Rundll, "imagehlp.dll"));
+    assert(!XpCompat::PreferInstalledLibrary(XpCompat::Rundll, "OLEAUT32.dll"));
+    assert(!XpCompat::PreferInstalledLibrary("D:\\tools\\control.exe", "cabinet.dll"));
+    assert(!XpCompat::PreferInstalledLibrary(XpCompat::Control, "D:\\tools\\cabinet.dll"));
+    assert(PanelCommand(XpCompat::Rundll,R"(rundll32 shell32.dll,Control_RunDLL "C:\WINDOWS\SYSTEM\SYSDM.CPL",System)") ==
+           R"(rundll32 shell32.dll,Control_RunDLL "C:\WINDOWS\system32\SYSDM.CPL",System)");
+    assert(PanelCommand(launcher,"rundll32 shell32.dll,Control_RunDLL sysdm.cpl") ==
+           std::string(verb) + R"(C:\WINDOWS\system32\sysdm.cpl)");
+    assert(PanelCommand(launcher,R"("rundll32" SHELL32.DLL,Control_RunDLLA "SYSDM.CPL",,2)") ==
+           R"("rundll32" SHELL32.DLL,Control_RunDLLA "C:\WINDOWS\system32\SYSDM.CPL",,2)");
+    for (const char *part : {"sysdm.cplX", "sysdm.cpl.exe", "other.cpl", "desk.cpl", "\"sysdm.cpl",
+                             "sysdm.cpl\\more", "ignore sysdm.cpl", "C:\\tools\\sysdm.cpl", "",
+                             "C:\\WINDOWS\\system32\\sysdm.cpl", "C:\\WINDOWS\\SYSTEM\\desk.cpl"})
+        assert(PanelCommand(launcher,(std::string(verb)+part).c_str()).empty());
+    assert(PanelCommand("other.exe","rundll32 shell32.dll,Control_RunDLL sysdm.cpl").empty());
+    assert(PanelCommand(launcher,nullptr).empty());
+}

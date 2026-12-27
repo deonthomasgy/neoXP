@@ -2,11 +2,14 @@
 
 ![neoXP app icon](docs/images/neoxp-icon.png)
 
-neoXP opens an extracted Windows XP installation as drive C on Apple silicon. The macOS app translates x86 programs with the native host inherited from [NeoMe](https://github.com/deonthomasgy/neoMe). It starts offline and runs without a QEMU virtual machine, disk image or CD.
+neoXP runs 32-bit Windows XP programs on Apple silicon. The host is a native ARM64 macOS app. FEX translates x86 instructions to ARM64 as programs run. The host implements a subset of Win32 and NT services in user space. It starts offline, without booting a PC, the XP kernel or its drivers. The native app runs without QEMU, an ISO or a mounted disk image.
 
-**Compatibility is partial.** The desktop uses Windows Me Explorer and XP's Bliss wallpaper. The host does not boot the NT kernel, load the XP registry or run XP Explorer. XP's original Explorer and registry hives stay in the imported folder. The host supports a subset of the Unicode calls used by XP programs, with text limited to the Windows ANSI code page.
+| Profile | What opens | Required files |
+| --- | --- | --- |
+| Standalone | An individual program. Notepad opens by default. Calculator and the Service Controller also run. | An extracted XP installation only |
+| Desktop | XP Explorer, the two-column Start menu, the taskbar and a desktop with shortcuts | An extracted XP installation and a local Windows Me compatibility layer |
 
-The English XP Professional SP3 versions of Calculator, Minesweeper and 3D Pinball opened in testing. The importer creates desktop and Start menu shortcuts for these programs when present. XP Notepad currently fails to load.
+Both profiles have been tested with **32-bit English Windows XP Professional SP3**. Compatibility varies by program. Standalone cannot yet run a full Explorer desktop. The desktop uses the installed XP Explorer, Control Panel launchers and System Properties applet. Several shell libraries, the Display Properties applet and some controls still rely on Windows Me.
 
 ## Build on macOS
 
@@ -22,7 +25,30 @@ python3 tools/mac_app.py app
 
 The build creates a locally signed `build/neoXP.app`. Use `python3 tools/mac_app.py dmg` to package it. The normal app contains no QEMU executable, PC firmware, Microsoft files or product keys.
 
-## Import once
+## Standalone applications
+
+Use a powered-off raw disk with one NTFS installation of XP. Close the setup VM before importing. With the disk at `~/neoXP/WindowsXP.raw`, run the following in the source directory.
+
+```sh
+python3 tools/import_xp.py --xp-only
+open -n build/neoXP.app --args --machine "$HOME/neoXP-standalone"
+open -n build/neoXP.app --args --machine "$HOME/neoXP-standalone" --exe 'C:\WINDOWS\system32\calc.exe'
+```
+
+The two `open` commands launch XP Notepad and Calculator. You can use them in either order. For a different disk or destination, supply `--disk FILE` and `--root FOLDER` to the importer and use the same folder with `--machine`. The applications share a writable C drive and a registry journal. The host reads XP's own code pages, system messages, resources and selected registry data. This profile has no `Runtime` folder and does not read NeoMe.
+
+To launch from Finder, install the built app in `/Applications` and run the following once.
+
+```sh
+python3 tools/xp_shortcuts.py
+open "$HOME/Applications"
+```
+
+Double-click **neoXP Notepad** or **neoXP Calculator**. These local launchers use `/Applications/neoXP.app` and the standalone profile. They continue to work when the host is replaced in place. Use `--app PATH` and `--root FOLDER` when creating launchers for a different setup.
+
+Notepad supports opening, editing and saving small ANSI text files, Find and Replace, and the date and time command. Its underlying editor has a size and character-set limit. Unsupported files are protected from being overwritten. Printing and some common dialogs remain incomplete.
+
+## Desktop
 
 Use your own installed 32-bit English XP Professional SP3 disk and your own [NeoMe installation](docs/NEOME.md). The importer expects a raw disk with one NTFS Windows installation. Shut down Windows before importing. Close NeoMe while copying its compatibility files.
 
@@ -36,11 +62,49 @@ The importer mounts the disk read-only, checks the Windows files, copies the ins
 | Path on the Mac | Contents |
 | --- | --- |
 | `~/neoXP/C` | Writable XP files and desktop shortcuts. The original Win16 `WINDOWS/system` folder is preserved as `WINDOWS/system.xp` to avoid a driver conflict. `WINDOWS/system32` keeps its original path. |
-| `~/neoXP/Runtime` | A local copy of Me system libraries, fonts, base registry files, Explorer and START.EXE. The host reads this folder as a separate layer. |
+| `~/neoXP/Runtime` | A local copy of Me system libraries, fonts, base registry files and START.EXE. The host reads this folder as a separate layer. |
 | `~/neoXP/C.registry` | Independent compatibility registry journal, including Me class registrations. |
 | `~/neoXP/WindowsXP.raw` | Original installation for recovery. Later changes to the desktop stay in the folder. |
 
 Keep the entire profile private and outside the repository. Back up the folder with the app closed. The raw disk alone will not contain changes made after the import.
+
+Existing users can quit the desktop and run the following to restore missing launchers and update unmodified neoXP shortcuts. No reimport is required.
+
+```sh
+python3 tools/import_xp.py --repair
+```
+
+The host draws Luna Blue from the profile's installed `luna.msstyles`. Set `NEOXP_CLASSIC=1` to test Classic or `NEOXP_CLASSIC_START=1` to keep Luna with the single-column menu. Right-click **My Computer** and choose **Properties** for XP System Properties. Right-click the desktop and choose **Properties** to change the wallpaper or resolution. Changes persist in the profile. An explicit `--desktop WxH` overrides the stored resolution.
+
+## NT services and compatibility
+
+The host reads selected settings from XP's SYSTEM and SOFTWARE hives, including the active control set, OS version and service configuration. It replays guest changes from a separate journal. The Service Control Manager supports local status and configuration queries, service enumeration and related read-only calls. The Themes provider reflects whether Luna is active. Other installed entries are reported as stopped. Service queries cannot start Windows binaries or control macOS services.
+
+The translation engine, USER and GDI implementations and parts of the compatibility runtime come from the NeoMe and Neo98 projects. Some older 16-bit paths use Unicorn. An XP-only profile removes the dependency on installed Me files while retaining these parts of the host.
+
+## Verification
+
+The synthetic tests run without Windows files. From the checkout, use Python 3 and a C++17 compiler.
+
+```sh
+PYTHONPATH=tools python3 -m unittest tools.test_import_xp tools.test_neoxp tools.test_xp_scm
+python3 tools/test_api_ids.py
+```
+
+After building the app, these macOS checks use private APFS copies of the profiles and dummy displays. Use a Python environment with Pillow and the LLVM tools on PATH.
+
+```sh
+python3 tools/test_neoxp_launch.py
+python3 tools/test_neoxp_apps.py --xp-only --root "$HOME/neoXP-standalone"
+python3 tools/test_neoxp_sc.py --root "$HOME/neoXP-standalone"
+python3 tools/test_xp_scm_host.py --root "$HOME/neoXP-standalone"
+python3 tools/test_neoxp_apps.py
+python3 tools/test_neoxp_sc.py
+python3 tools/test_xp_scm_host.py
+python3 tools/test_neoxp_explorer.py
+python3 tools/test_neoxp_desktop.py
+python3 tools/test_neoxp_resolution.py
+```
 
 ## Optional setup VM
 

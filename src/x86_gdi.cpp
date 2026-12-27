@@ -5,6 +5,7 @@
 #include "x86_app.h"
 #include "win98_dc_information.h"
 #include "user.h"
+#include "xp_luna_shell.h"
 #include "win98_broadcast.h"
 #include "win98_gdi_owner.h"
 #include "win98_gdi_clip_box.h"
@@ -684,7 +685,11 @@ unsigned Application::GdiApi(ApiName name, const unsigned *a)
         return result;
     }
 
-    API(PatBlt) drawn = Gdi::PatBlt(a[0], int(a[1]), int(a[2]), int(a[3]), int(a[4]), a[5]);
+    API(PatBlt)
+        if (a[5] == 0x00f00021 && XpLuna::Tasks(a[0]) &&
+            XpLuna::tasks.ClassicFill(User::WindowFromDC(a[0]),a[0],int(a[1]),int(a[2]),int(a[3]),int(a[4])))
+            return 1; // PATCOPY would cover the active XP button with a gray pattern.
+        drawn = Gdi::PatBlt(a[0], int(a[1]), int(a[2]), int(a[3]), int(a[4]), a[5]);
         break;
     API(BitBlt) drawn =
         Gdi::BitBlt(a[0], int(a[1]), int(a[2]), int(a[3]), int(a[4]), a[5], int(a[6]), int(a[7]), a[8]);
@@ -707,6 +712,15 @@ unsigned Application::GdiApi(ApiName name, const unsigned *a)
         {
             const unsigned color[] = {brush - 1};
             brush = Api("GetSysColorBrush", color);
+        }
+        // The legacy list view paints the unselected label separately
+        // before drawing the text. Preserve the wallpaper under that fill.
+        if (API_IS(name,"FillRect") && XpLuna::DesktopLabel(a[0]) &&
+            Gdi::GetBkColor(a[0]) == Gdi::RGB(0,78,152) &&
+            Gdi::SolidBrushColour(brush,~0u) == Gdi::RGB(0,78,152)) return 1;
+        if (API_IS(name,"FillRect") && XpLuna::Tasks(a[0]) && XpLuna::TaskBackground(a[0],rect,true)) {
+            drawn = true;
+            break;
         }
         drawn = API_IS(name,"FillRect") ? Gdi::FillRect(a[0], &rect, brush) : Gdi::FrameRect(a[0], &rect, brush);
         break;
@@ -737,12 +751,32 @@ unsigned Application::GdiApi(ApiName name, const unsigned *a)
             return 0;
         if (extended && a[7] && length && !Read(a[7], advances, length * 4))
             return 0;
+        const bool tasks = XpLuna::Tasks(a[0]);
+        if (tasks && extended && !length && a[4] && (a[3]&2) &&
+            LunaPart(a[0],XpLuna::TaskButton,rect)) {
+            XpLuna::tasks.Button(User::WindowFromDC(a[0]),rect.right);
+            drawn = true;
+            break;
+        }
         unsigned physical_font = 0;
         const unsigned old_font = SelectMappedTextFont(a[0],physical_font);
         if (!old_font) return 0;
+        // Unselected desktop captions are drawn by the shell's list view.
+        // Keep its selection, keyboard focus and edit label fully native.
+        const bool desktop = length && !tasks && XpLuna::DesktopLabel(a[0]) &&
+                             Gdi::GetBkColor(a[0]) == Gdi::RGB(0,78,152);
+        const bool styled = (desktop || tasks) && length;
+        const auto old_mode = styled ? Gdi::SetBkMode(a[0],Gdi::TRANSPARENT) : 0;
+        const auto old_color = styled ? Gdi::SetTextColor(a[0],desktop ? 0x111111 : 0xffffff) : 0;
+        if (desktop) {
+            Gdi::ExtTextOutA(a[0],int(a[1]+1),int(a[2]+1),0,nullptr,data,length,
+                             extended && a[7] ? advances : nullptr);
+            Gdi::SetTextColor(a[0],0xffffff);
+        }
         drawn = Gdi::ExtTextOutA(a[0], int(a[1]), int(a[2]), extended ? a[3] : 0,
                                  extended && a[4] ? &rect : nullptr, data, length,
                                  extended && a[7] ? advances : nullptr);
+        if (styled) { Gdi::SetBkMode(a[0],old_mode); Gdi::SetTextColor(a[0],old_color); }
         if (physical_font)
         {
             Gdi::SelectObject(a[0],old_font);

@@ -53,13 +53,13 @@ struct Application::ShellFileInfoEnvironment:ShellIconCacheEnvironment {
   char key[280],value[260]{};if(klass[0]){snprintf(key,sizeof key,"%s\\DefaultIcon",klass);if(Query(key,"",value,sizeof value)&&value[0]){
    char expanded[260]{};U n=app.ExpandProcessEnvironment(value,expanded,sizeof expanded);if(n&&n<=sizeof expanded){strcpy(icon_path,expanded);icon_resource=IconLocation(icon_path);if(!strcmp(icon_path,"%1")){strcpy(icon_path,path);icon_resource=0;}return;}
   }}
-  strcpy(icon_path,"C:\\WINDOWS\\SYSTEM\\SHELL32.DLL");icon_resource=0u-(attributes&16?4u:1u);
+  strcpy(icon_path,XpRuntime::ShellResource());icon_resource=0u-(attributes&16?4u:1u);
  }
  int Extractor(U,U,U&out){if(!parsed)return -1;DefaultLocation();out=5;++refs;return 0;}
  void Location(U,U out,U capacity,U index,U&flags){DefaultLocation();Text(out,icon_path,capacity);Put(index,icon_resource);flags=0;}
  U LargeList(){return shared.state.large;}U SmallList(){return shared.state.small;}
  void InitializeLists(){Win98ShellIconCache::Initialize(*this,shared.state);}
- U IconIndex(U,U,bool open,U out){DefaultLocation();U resource=icon_resource;if(open&&(attributes&16)&&!strcmp(icon_path,"C:\\WINDOWS\\SYSTEM\\SHELL32.DLL"))resource=0u-5u;
+ U IconIndex(U,U,bool open,U out){DefaultLocation();U resource=icon_resource;if(open&&(attributes&16)&&!strcmp(icon_path,XpRuntime::ShellResource()))resource=0u-5u;
   // Bootstrap metadata records original zero-based resource-table indices;
   // extracted filename entries record the actual ExtractIcon index.
   for(U i=0;i<shared.count;++i){const auto&m=shared.items[i];if(!strcmp(m.file,icon_path)&&((m.flags==0x80000000&&m.resource==resource)||(m.flags==0&&int(resource)<0&&m.resource<45&&Win98ShellIconCache::ResourceIds[m.resource]==0u-resource))){if(open)Put(out,m.slot);return m.slot;}}

@@ -301,7 +301,7 @@ inline bool Load(Settings &settings)
 
 inline std::string Parent(const std::string &path);
 // Written to a file beside it and renamed, so a crash leaves the old one.
-inline bool Save(const Settings &settings)
+inline bool Save(const Settings &settings, const char *app_name = "Neo98")
 {
     if (!MakeDirectories(Parent(File())))
         return false;
@@ -309,7 +309,7 @@ inline bool Save(const Settings &settings)
     FILE *file = fopen(temporary.c_str(), "w");
     if (!file)
         return false;
-    fprintf(file, "# Neo98 settings\n");
+    fprintf(file, "# %s settings\n", app_name);
     fprintf(file, "machine = %s\n", settings.machine.c_str());
     fprintf(file, "scale = %d\n", settings.scale);
     if (!settings.desktop.empty()) fprintf(file, "desktop = %s\n", settings.desktop.c_str());

@@ -2,6 +2,8 @@
 // The setup assistant and the settings window of the Mac app; see
 // tools/host_setup.h and docs/BUILDING.md.
 #include "host_setup.h"
+#include "host_xp.h"
+#include "../src/xp_runtime.h"
 #include "host_game_machine.h"
 #include "host_product_key.h"
 #import <AppKit/AppKit.h>
@@ -955,16 +957,24 @@ bool chosen = false, chosen_restart = false;
 - (void)chooseMachine:(id)sender
 {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.title = panel.message = @"Choose another machine folder";
+    const bool xp = HostXP::NativeHost();
+    panel.title = panel.message = xp ? @"Choose an imported neoXP folder" : @"Choose another machine folder";
     panel.prompt = @"Choose";
     panel.canChooseFiles = NO;
     panel.canChooseDirectories = YES;
-    panel.canCreateDirectories = YES;
+    panel.canCreateDirectories = !xp;
     if ([panel runModal] != NSModalResponseOK)
         return;
     std::string folder = Utf8(panel.URL.path);
     // The folder above a drive of Neo98 means that drive.
-    const std::string found = HostSettings::Ready(folder) ? folder : WindowsIn(folder);
+    const std::string found = xp ? HostXP::ProfileRoot(folder) : HostSettings::Ready(folder) ? folder : WindowsIn(folder);
+    if (xp && found.empty()) {
+        NSAlert *invalid = [NSAlert new];
+        invalid.messageText = @"Choose a prepared neoXP folder";
+        invalid.informativeText = @"Select the folder containing C, C.registry and Runtime. Use tools/import_xp.py to import an XP disk first.";
+        [invalid runModal];
+        return;
+    }
     if (HostSettings::Ready(found))
         folder = found;
     NSAlert *alert = [NSAlert new];
@@ -973,6 +983,9 @@ bool chosen = false, chosen_restart = false;
         alert.messageText = @"Machine folder changed";
         alert.informativeText = [NSString
             stringWithFormat:@"%@ will be drive C: after the next machine restart.", Text(HostSettings::DriveC(folder))];
+        if (xp && !HostXP::HasControlPanels(folder))
+            alert.informativeText = [alert.informativeText stringByAppendingString:
+                @"\n\nSome control panels are missing. Check that the XP system32 folder contains control.exe and rundll32.exe."];
     }
     else if (!found.empty())
     {
@@ -1016,7 +1029,8 @@ void ShowPreferences(const Info &info)
 {
     std::string text;
     auto row = [&](const std::string &name, const std::string &value) { text += name + ": " + value + "\n"; };
-    row("Machine folder", info.machine.empty() ? "(keiner)" : info.machine);
+    const bool xp = HostXP::NativeHost();
+    row("Machine folder", info.machine.empty() ? "(none)" : info.machine);
     row("Drive C", info.drive_c);
     for (char letter = 'D'; letter <= 'Z'; ++letter)
         if (!info.drives[letter - 'A'].empty())
@@ -1024,7 +1038,7 @@ void ShowPreferences(const Info &info)
     row("CD-ROM", info.cdrom.empty() ? "no media" : std::string(1, info.cdrom_letter ? info.cdrom_letter : '?') +
                                                                ": " + info.cdrom);
     row("Scale", info.fullscreen ? "Fullscreen" : std::to_string(info.scale) + "x");
-    row("Network", info.online ? "verbunden" : "disconnected");
+    row("Network", info.online ? "connected" : "disconnected");
     row("Logs", info.logs);
     row("Settings file", info.settings_file);
     size_t at = 0;
@@ -1046,21 +1060,26 @@ void ShowPreferences(const Info &info)
                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
-        preferences.title = @"Settings";
+        preferences.title = xp ? @"neoXP Settings" : @"Settings";
         preferences.releasedWhenClosed = NO;
         NSView *view = preferences.contentView;
         preferences_target = [NEO98Preferences new];
         preferences_target.machine = Text(info.machine);
-        Label(view, @"Machine", NSMakeRect(24, h - 46, w - 48, 24), 16, true);
+        Label(view, XpRuntime::standalone ? @"Standalone Windows XP applications" :
+                     xp ? @"Windows XP compatibility desktop" : @"Machine",
+              NSMakeRect(24, h - 46, w - 48, 24), 16, true);
         NSTextField *body = Label(view, Text(text), NSMakeRect(24, 92, w - 48, h - 146), 12);
         body.selectable = YES;
         Label(view,
-              @"Change drives, CD-ROM, scale and networking in the menu bar. Settings are saved here. "
-              @"A new machine folder takes effect after restarting the machine.",
+              XpRuntime::standalone ? @"These applications share an XP-only drive. Open neoXP without a shortcut to use the compatibility desktop." :
+              xp ? @"Choose an imported neoXP folder to switch desktops after a restart. The Windows Me compatibility files are in Runtime."
+                 : @"Change drives, CD-ROM, scale and networking in the menu bar. Settings are saved here. "
+                    @"A new machine folder takes effect after restarting the machine.",
               NSMakeRect(24, 54, w - 48, 34), 11)
             .textColor = NSColor.secondaryLabelColor;
-        Button(view, @"Choose another machine folder …", preferences_target, @selector(chooseMachine:),
-               NSMakeRect(18, 12, 270, 32));
+        if (!XpRuntime::standalone)
+            Button(view, @"Choose another machine folder …", preferences_target, @selector(chooseMachine:),
+                   NSMakeRect(18, 12, 270, 32));
         Button(view, @"Show in Finder", preferences_target, @selector(reveal:), NSMakeRect(292, 12, 150, 32));
         Button(view, @"Close", preferences_target, @selector(close:), NSMakeRect(w - 24 - 110, 12, 110, 32))
             .keyEquivalent = @"\r";
@@ -1084,7 +1103,9 @@ bool ChooseMachine(const std::string &folder)
 {
     if (folder.empty() || folder[0] != '/')
         return false;
-    chosen_machine = folder;
+    const auto resolved = HostXP::NativeHost() ? HostXP::ProfileRoot(folder) : folder;
+    if (resolved.empty()) return false;
+    chosen_machine = resolved;
     chosen = true;
     chosen_restart = false;
     return true;

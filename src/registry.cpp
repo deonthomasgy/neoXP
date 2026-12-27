@@ -219,6 +219,8 @@ U Store::ImportHives(const Hives &hives)
     input.netamd_size = hives.netamd_size;
     input.netcli = hives.netcli;
     input.netcli_size = hives.netcli_size;
+    input.xp_profile = hives.xp_profile;
+    input.nt = hives.nt;
     U result = import->Run(input);
     U *index = result ? nullptr : new (std::nothrow) U[import->keys.count + 1];
     if (!result && !index)

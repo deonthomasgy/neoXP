@@ -15,6 +15,7 @@
 // network additions are left out as a whole.
 #pragma once
 #include "neo98_hardware.h"
+#include "xp_nt_profile.h"
 #include "win98_creg.h"
 #include <new>
 #include <string.h>
@@ -580,6 +581,8 @@ class Import
     {
         const unsigned char *system = nullptr, *user = nullptr, *netamd = nullptr, *netcli = nullptr;
         U system_size = 0, user_size = 0, netamd_size = 0, netcli_size = 0;
+        bool xp_profile = false;
+        const XpNt::Profile *nt = nullptr;
     };
     Arena &arena;
     Builder builder;
@@ -591,6 +594,7 @@ class Import
     Vec<Chosen_Value> group_values;
     U error = 0;
     bool network = false; // the network additions were made
+    bool nt_only = false;
     explicit Import(Arena &a) : arena(a), builder(a) {}
 
     // Decodes both complete hives. Zero, or the error of
@@ -599,9 +603,10 @@ class Import
     {
         TreeSink system(trees[0]), user(trees[1]);
         U sink_error = 0;
-        if ((error = Win98Creg::Read(input.system, input.system_size, system, sink_error)))
+        nt_only = input.xp_profile && input.nt && !input.system_size && !input.user_size;
+        if (!nt_only && (error = Win98Creg::Read(input.system, input.system_size, system, sink_error)))
             return error;
-        if ((error = Win98Creg::Read(input.user, input.user_size, user, sink_error)))
+        if (!nt_only && (error = Win98Creg::Read(input.user, input.user_size, user, sink_error)))
             return error;
         Select();
         const U before = groups.count;
@@ -612,8 +617,23 @@ class Import
             groups.count = before;
             group_values.count = 0;
         }
-        Display();
-        Hardware();
+        Display(input.xp_profile);
+        if (input.xp_profile) {
+            XpShellDefaults();
+            if (input.nt) {
+                for (unsigned i=0; i<input.nt->count; ++i) {
+                    const auto &value = input.nt->values[i];
+                    if (value.type == 4)
+                        Put(0,Text(value.path),Text(value.name),4,{value.text,4});
+                    else
+                        PutText(0,Text(value.path),value.name,Text(value.text));
+                }
+                const auto &v = input.nt->version;
+                const char level[4] = {char(v.sp_minor),char(v.sp_major),0,0};
+                Put(0,Text("System\\CurrentControlSet\\Control\\Windows"),Text("CSDVersion"),4,{level,4});
+            }
+        }
+        Hardware(input.xp_profile);
         Merge();
         // NETDI's page Configuration selects in "Primary Network Logon" the
         // client whose class key has Ndi\Default, "Windows Logon" without
@@ -1150,11 +1170,40 @@ class Import
         }
         Put(1, path, name, kind, payload);
     }
-    void Display()
+    void XpShellDefaults()
+    {
+        // These virtual desktop items belong to the Me Internet setup.
+        // Leave the namespace and every file on the desktop intact, and
+        // replay any per-user override after these defaults.
+        const auto policy = Text(".DEFAULT\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\NonEnum");
+        Put(1, policy, Text("{871C5380-42A0-1069-A2EA-08002B30309D}"), 4, {"\x01\x00\x00\x00", 4});
+        Put(1, policy, Text("{88667D10-10F0-11D0-8150-00AA00BF8457}"), 4, {"\x01\x00\x00\x00", 4});
+        PutText(0, Text("System\\CurrentControlSet\\Control"), "Current User", Text("neoXP"));
+        // Leave two recent-program rows below the four pinned links on
+        // an unused profile. Explorer still honours later user changes.
+        const auto advanced = Text(".DEFAULT\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced");
+        Put(1, advanced, Text("Start_MinMFU"), 4, {"\x02\x00\x00\x00", 4});
+        Put(1, advanced, Text("Start_ShowRun"), 4, {"\x01\x00\x00\x00", 4});
+        Put(1, advanced, Text("Start_ShowSearch"), 4, {"\x01\x00\x00\x00", 4});
+        Put(1, advanced, Text("Start_ShowHelp"), 4, {"\x01\x00\x00\x00", 4});
+        const auto fonts = Text("Software\\Microsoft\\Windows\\CurrentVersion\\Fonts");
+        PutText(0,fonts,"Franklin Gothic Medium (TrueType)",Text("FRAMD.TTF"));
+        PutText(0,fonts,"Franklin Gothic Medium Italic (TrueType)",Text("FRAMDIT.TTF"));
+        // Keep the compatibility DLL loaded. Only the folder, computer and
+        // empty/full recycle-bin images come from XP's resource directory.
+        // Shell icon slots are zero based, negative numbers name a group ID.
+        const auto icons = Text("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Icons");
+        PutText(0, icons, "3", Text("C:\\WINDOWS\\system32\\shell32.dll,-4"));
+        PutText(0, icons, "4", Text("C:\\WINDOWS\\system32\\shell32.dll,-5"));
+        PutText(0, icons, "15", Text("C:\\WINDOWS\\system32\\shell32.dll,-16"));
+        PutText(0, icons, "31", Text("C:\\WINDOWS\\system32\\shell32.dll,-32"));
+        PutText(0, icons, "32", Text("C:\\WINDOWS\\system32\\shell32.dll,-33"));
+    }
+    void Display(bool xp_profile)
     {
         // The mode of the port's display adapter, tools/display_setup.py.
         const Str settings = Text("Config\\0001\\Display\\Settings");
-        PutText(0, settings, "Resolution", Text("800,600"));
+        PutText(0, settings, "Resolution", Text(xp_profile ? "1024,768" : "800,600"));
         PutText(0, settings, "BitsPerPixel", Text("32"));
     }
 
@@ -1184,7 +1233,7 @@ class Import
             --payload.n;
         return SameFolded(payload, Text(text));
     }
-    void Hardware()
+    void Hardware(bool xp_profile)
     {
         const Tree &system = trees[0];
         static const char Class[] = "System\\CurrentControlSet\\Services\\Class";
@@ -1204,16 +1253,16 @@ class Import
                         const Str node = Text(Neo98Hardware::DisplayNode);
                         PutText(0, node, "Class", Text("Display"));
                         PutText(0, node, "Driver", Text("Display\\0000"));
-                        PutText(0, node, "DeviceDesc", Text(Neo98Hardware::DisplayName));
+                        PutText(0, node, "DeviceDesc", Text(Neo98Hardware::DisplayLabel(xp_profile)));
                         PutText(0, node, "HardwareID", Text(Neo98Hardware::DisplayId));
-                        PutText(0, node, "Mfg", Text(Neo98Hardware::Maker));
+                        PutText(0, node, "Mfg", Text(Neo98Hardware::DisplayProvider(xp_profile)));
                         static const char *const kept[] = {"ClassGUID", "ConfigFlags", "Capabilities"};
                         for (const char *name : kept)
                             if (const Tree::Value *value = Folded(instance, name))
                                 PutLike(0, node, *value);
                         const Str driver = builder.Join(Text(Class), Text("\\Display\\0000"));
-                        PutText(0, driver, "DriverDesc", Text(Neo98Hardware::DisplayName));
-                        PutText(0, driver, "ProviderName", Text(Neo98Hardware::Maker));
+                        PutText(0, driver, "DriverDesc", Text(Neo98Hardware::DisplayLabel(xp_profile)));
+                        PutText(0, driver, "ProviderName", Text(Neo98Hardware::DisplayProvider(xp_profile)));
                         PutText(0, driver, "MatchingDeviceId", Text(Neo98Hardware::DisplayId));
                         const Str standard = builder.Join(driver, Text("\\DEFAULT"));
                         PutText(0, standard, "Mode", Text(Neo98Hardware::DisplayMode));
@@ -1221,7 +1270,7 @@ class Import
                         PutText(0, standard, "vdd", Text(Neo98Hardware::DisplayVdd));
                         PutText(0, driver, "DriverDate", Text(Neo98Hardware::DriverDate));
                         const Str information = builder.Join(driver, Text("\\INFO"));
-                        PutText(0, information, "ChipType", Text(Neo98Hardware::DisplayChip));
+                        PutText(0, information, "ChipType", Text(Neo98Hardware::DisplayChipLabel(xp_profile)));
                         PutText(0, information, "DACType", Text(Neo98Hardware::DisplayDac));
                         PutText(0, information, "Revision", Text(Neo98Hardware::DisplayRevision));
                         // MODES\<bits>\<width>,<height>, each with an empty
@@ -1340,17 +1389,17 @@ class Import
         // The devices Setup did not find on its machine: the sound card and
         // the monitor, written as their class installers write a device.
         const auto device = [&](const char *node, const char *kind, const char *guid, const char *driver,
-                                const char *name, Str id) {
+                                const char *name, Str id, const char *maker = Neo98Hardware::Maker) {
             const Str at = Text(node), key = builder.Join(Text(Class), Text("\\"), Text(driver));
             PutText(0, at, "Class", Text(kind));
             PutText(0, at, "ClassGUID", Text(guid));
             PutText(0, at, "Driver", Text(driver));
             PutText(0, at, "DeviceDesc", Text(name));
             PutText(0, at, "HardwareID", id);
-            PutText(0, at, "Mfg", Text(Neo98Hardware::Maker));
+            PutText(0, at, "Mfg", Text(maker));
             Put(0, at, Text("ConfigFlags"), 3, {"\0\0\0\0", 4});
             PutText(0, key, "DriverDesc", Text(name));
-            PutText(0, key, "ProviderName", Text(Neo98Hardware::Maker));
+            PutText(0, key, "ProviderName", Text(maker));
             PutText(0, key, "DriverDate", Text(Neo98Hardware::DriverDate));
             PutText(0, key, "MatchingDeviceId", id);
             return key;
@@ -1372,7 +1421,8 @@ class Import
         }
         const Str monitor_id = builder.Join(Text("MONITOR\\"), Text(Neo98Hardware::MonitorId));
         const Str monitor = device(Neo98Hardware::MonitorNode, "Monitor", "{4d36e96e-e325-11ce-bfc1-08002be10318}",
-                                   Neo98Hardware::MonitorDriver, Neo98Hardware::MonitorName, monitor_id);
+                                   Neo98Hardware::MonitorDriver, Neo98Hardware::MonitorLabel(xp_profile), monitor_id,
+                                   Neo98Hardware::DisplayProvider(xp_profile));
         PutText(0, monitor, "MaxResolution", Text(Neo98Hardware::MonitorMaxResolution));
         PutText(0, monitor, "DPMS", Text("0"));
         PutText(0, builder.Join(monitor, Text("\\MODES\\"), Text(Neo98Hardware::MonitorMaxResolution)), "Mode1",
@@ -1533,7 +1583,7 @@ class Import
         {
             // No imported key above it: a subtree of its own.
             key.anchor = true;
-            key.root = Hklm;
+            key.root = nt_only && hive ? Hku : Hklm;
             key.path = builder.Copy(path);
         }
         at = keys.Push(key);

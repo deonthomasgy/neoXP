@@ -7,6 +7,7 @@
 // adapter around the existing runtime.
 #define private public
 #include "../src/x86_app.h"
+#include "../src/x86_xp_compat.h"
 #include "../src/arm64_machine.h"
 #undef private
 #include "../src/usb_keys.h"
@@ -28,6 +29,7 @@
 #include "host_wheel.h"
 #include "host_settings.h"
 #include "host_xp.h"
+#include "host_xp_luna.h"
 #include "host_setup.h"
 #include "host_single.h"
 #include "host_game_machine.h"
@@ -1110,6 +1112,9 @@ static int OpenWithoutMachine(int argc, char **argv)
         return -1;
     };
     if (finder.empty() && games.empty()) return -1;
+    // Finder opens in the imported XP profile. The 9x game-machine layout
+    // has no separate Runtime tree for the XP shell.
+    if (native_xp && games.empty()) return boot();
     // One request is one game machine, and this process can be one only.
     // Several at once go the way they always went.
     if (finder.size() + games.size() != 1) {
@@ -1262,7 +1267,7 @@ static int OpenWithoutMachine(int argc, char **argv)
 static std::vector<std::string> AppCommandLine(int argc, char **argv, std::string &machine)
 {
     std::vector<std::string> given(argv + 1, argv + argc), rest;
-    bool letters[26] = {}, cdrom = false;
+    bool letters[26] = {}, cdrom = false, want_seamless = false;
     // The Finder and `open` may add arguments of their own (-psn_..., -NSxyz
     // YES); only the options of this host pass, anything else is left out.
     static const char *const with_value[] = {"--exe", "--command", "--scale", "--drive", "--drive-readonly", "--drive-below", "--cdrom",
@@ -1275,6 +1280,7 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
         // --game-machine NAME only said whose game machine it is.
         if (given[i] == "--machine" && i + 1 < given.size()) { if (game_machine_folder.empty()) machine = given[i + 1]; ++i; continue; }
         if ((given[i] == "--game-machine" || given[i] == "--game-machine-open" || given[i] == "--load-state") && i + 1 < given.size()) { ++i; continue; }
+        if (given[i] == "--seamless") want_seamless = true;
         bool value = false, flag = false;
         for (const char *name : with_value) if (given[i] == name) value = true;
         for (const char *name : flags) if (given[i] == name) flag = true;
@@ -1303,10 +1309,11 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
     // tree and drive are one folder, and HostVolume::Mount drops the tree.
     const bool game = !game_machine_folder.empty();
     const std::string drive_c = game ? HostGameMachine::Layer(game_machine_folder) : HostSettings::DriveC(machine);
+    const bool xp_only = native_xp && HostXP::Standalone(drive_c);
     const std::string tree = game ? HostSettings::DriveC(settings.game_source) :
-                             native_xp ? machine + "/Runtime" : drive_c;
+                             native_xp && !xp_only ? machine + "/Runtime" : drive_c;
     std::vector<std::string> line{argv[0], "-", "C:\\WINDOWS\\FONTS\\VGAFIX.FON",
-                                  "--exe", native_xp && !game ? "C:\\WINDOWS\\neoXPShell.exe" : "C:\\WINDOWS\\EXPLORER.EXE", "--quiet",
+                                  "--exe", xp_only ? "C:\\WINDOWS\\system32\\notepad.exe" : "C:\\WINDOWS\\EXPLORER.EXE", "--quiet",
                                   "--system-tree", tree, "--drive-c", drive_c,
                                   "--scale", std::to_string(settings.scale),
                                   "--crash-report-dir", HostSettings::LogDirectory() + "/crash-reports",
@@ -1314,8 +1321,10 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
     if (settings.fullscreen) line.push_back("--fullscreen");
     // A desktop size of its own and the seamless view exclude each other:
     // the seamless desktop has the size of the Mac's screen.
-    if (!settings.desktop.empty()) { line.push_back("--desktop"); line.push_back(settings.desktop); }
-    else if (settings.seamless) line.push_back("--seamless");
+    if (!settings.desktop.empty() && !(native_xp && (want_seamless || settings.seamless))) {
+        line.push_back("--desktop");
+        line.push_back(settings.desktop);
+    } else if (settings.seamless && !want_seamless) line.push_back("--seamless");
     if (settings.seamless_taskbar) line.push_back("--seamless-taskbar");
     if (!settings.seamless_windows) line.push_back("--seamless-layer");
     if (settings.seamless_icons) line.push_back("--seamless-icons");
@@ -1709,12 +1718,16 @@ int main(int real_argc, char **real_argv)
         HostGameMenu::Alert("neoXP", error);
         return 1;
     }
-    native_xp = executable == "neoXP";
+    native_xp = HostXP::NativeHost();
     X86::Application::xp_compatibility = native_xp;
     const bool neo_me = executable == "NeoMe";
     if (neo_me || native_xp) {
         const auto home = HostSettings::Home();
-        const std::string profile = native_xp ? "neoXP" : "NeoMe";
+        std::string profile = native_xp ? "neoXP" : "NeoMe";
+        if (native_xp)
+            for (int i = 1; i + 1 < real_argc; ++i)
+                if (!strcmp(real_argv[i], "--machine") && HostXP::Standalone(HostSettings::DriveC(real_argv[i+1])))
+                    profile = "neoXP-standalone";
         setenv("NEO98_SETTINGS_DIR", (home + "/Library/Application Support/" + profile).c_str(), 0);
         setenv("NEO98_LOG_DIR", (home + "/Library/Logs/" + profile).c_str(), 0);
     }
@@ -1729,13 +1742,16 @@ int main(int real_argc, char **real_argv)
     if (HostSettings::AppMode(real_argc, real_argv)) {
         if (real_argc > 1 && (!strcmp(real_argv[1], "--help") || !strcmp(real_argv[1], "-h"))) {
             printf("%s: without arguments, starts the machine from %s.\n"
-                   "Options: --machine FOLDER --exe GUESTPATH --command LINE --scale N --desktop WxH --fullscreen --offline --net-listen ADDRESS\n"
-                   "          --drive X=FOLDER --cdrom PATH --registry FILE --clock FILE --host-clock\n"
-                   "Game machines: --game-machine NAME|FOLDER, --game-machine-create PROGRAM [--game-machine-name NAME]\n"
+                   "Options: --machine FOLDER --exe GUESTPATH --command LINE --scale N --desktop WxH --seamless --fullscreen --offline --net-listen ADDRESS\n"
+                   "          --drive X=FOLDER --cdrom PATH --registry FILE --clock FILE --host-clock\n",
+                   executable.string().c_str(), HostSettings::File().c_str());
+            if (native_xp)
+                puts("Standalone XP profiles start Notepad by default. Use --machine FOLDER --exe GUESTPATH to choose a program.");
+            else
+                printf("Game machines: --game-machine NAME|FOLDER, --game-machine-create PROGRAM [--game-machine-name NAME]\n"
                    "          [--game-machine-arguments TEXT], --game-machine-list, --game-machine-delete NAME,\n"
                    "          --game-machine-open FILE (open as game machine, as in Finder)\n"
-                   "Development: neo98-host EXE FONT [options]\n",
-                   executable.string().c_str(), HostSettings::File().c_str());
+                   "Development: neo98-host EXE FONT [options]\n");
             return 0;
         }
         app_mode = true;
@@ -1744,7 +1760,6 @@ int main(int real_argc, char **real_argv)
         HostSettings::Load(settings);
         if (native_xp) {
             if (settings.machine.empty()) settings.machine = HostSettings::Home() + "/neoXP";
-            if (settings.desktop.empty()) settings.desktop = "1024x768";
             settings.online = false;
             settings.microphone = false;
         }
@@ -1831,12 +1846,13 @@ int main(int real_argc, char **real_argv)
         // restart (HostGameMachine::LauncherProgram).
         if (!game_machine_folder.empty() && HostGameMachine::LauncherCurrent(game_machine_folder, restart_program))
             restart_program = HostGameMachine::LauncherProgram(game_machine_folder);
-        if (native_xp && (!HostSettings::Exists(machine + "/Runtime/WINDOWS/neoXPShell.exe") ||
-                          !HostSettings::Exists(machine + "/C.registry") ||
-                          !HostSettings::Exists(machine + "/C/WINDOWS/system32/ntdll.dll") || !HostSettings::Ready(machine))) {
-            HostGameMenu::Alert("neoXP", "Import your XP installation with tools/import_xp.py first. Expected " + machine + "/C.");
+        if (native_xp && !HostXP::Ready(machine)) {
+            HostGameMenu::Alert("neoXP", "Incomplete XP profile in " + machine +
+                               ". Use tools/import_xp.py for the desktop or --xp-only for standalone applications.");
             return 11;
         }
+        if (native_xp && !HostXP::Standalone(HostSettings::DriveC(machine)) && !HostXP::HasControlPanels(machine))
+            printf("NEO98 HOST neoXP control panels require the installed XP SYSTEM32 control.exe and rundll32.exe\n");
         if (game_machine_folder.empty() && !HostSettings::Ready(machine)) {
             // No machine yet: the assistant sets one up or takes an existing
             // folder, then the app starts over with it (docs/BUILDING.md). A
@@ -1945,11 +1961,35 @@ int main(int real_argc, char **real_argv)
     {
         Files::Session files(Files::System());
         std::string error;
-        if (!HostWindowsData::Load([&](const char *path, HostWindowsData::Bytes &bytes) {
-                return HostRegistry::ReadGuestFile(files, path, bytes);
-            }, error)) {
-            fprintf(stderr, "Neo98: %s\n", error.c_str());
+        auto readData = [&](const char *path, HostWindowsData::Bytes &bytes) {
+            return HostRegistry::ReadGuestFile(files, path, bytes);
+        };
+        XpRuntime::standalone = native_xp && drive_root && HostXP::Standalone(drive_root);
+        if (XpRuntime::standalone) {
+            if (!tree_options.root || RealPath(tree_options.root) != RealPath(drive_root)) {
+                fprintf(stderr, "neoXP: standalone applications require a single XP drive\n");
+                return 11;
+            }
+            for (const char *dll : {"SHELL32.DLL","SHLWAPI.DLL","MSVCRT.DLL","COMCTL32.DLL","COMDLG32.DLL"})
+                native_modules.push_back(dll);
+        }
+        if (!(XpRuntime::standalone ? HostWindowsData::LoadXP(readData, error) : HostWindowsData::Load(readData, error))) {
+            fprintf(stderr, "%s: %s\n", native_xp ? "neoXP" : "Neo98", error.c_str());
             return 11;
+        }
+        if (native_xp) {
+            HostWindowsData::Bytes kernel;
+            if (readData("C:\\WINDOWS\\system32\\kernel32.dll",kernel) && HostWindowsData::xpMessages(kernel)) {
+                HostWindowsData::identify(kernel);
+                printf("neoXP system messages loaded from XP KERNEL32.DLL\n");
+            } else if (XpRuntime::standalone) {
+                fprintf(stderr, "neoXP: missing XP KERNEL32 message table\n");
+                return 11;
+            }
+            const bool luna = HostXpLuna::Load([&](const char *path, HostXpLuna::Bytes &bytes) {
+                return HostRegistry::ReadGuestFile(files, path, bytes);
+            });
+            printf("neoXP visual style: %s\n", luna ? "Windows XP (Luna Blue)" : "Classic");
         }
     }
     HostWindowsData::RegisterStateData();
@@ -1984,25 +2024,40 @@ int main(int real_argc, char **real_argv)
     ClockFile::Attach(argc, argv, drive_root);
     // Win98 reads its registry from the hives of the disk when it starts; the
     // journal above goes on top (tools/host_registry.h).
-    HostRegistry::Start();
-    if (HostRegistry::FinishImportedSetup(Registry::System(), drive_root))
+    // Seed XP's initial mode before replaying Display Properties changes.
+    // The host's --desktop override always wins, so reserve it for users.
+    if (!HostRegistry::Start(stdout, native_xp, XpRuntime::standalone) && XpRuntime::standalone) {
+        fprintf(stderr, "neoXP: could not load XP's SYSTEM and SOFTWARE registry hives\n");
+        return 11;
+    }
+    if (!XpRuntime::standalone && HostRegistry::FinishImportedSetup(Registry::System(), drive_root))
         printf("NEO98 HOST imported Windows setup completed\n");
     // The machine starts here, so here is where Win98's WININIT.EXE runs:
     // after IO.SYS, before the first Windows process. It carries out the
     // [Rename] lines setup programs left in C:\WINDOWS\WININIT.INI (DXSETUP
     // replacing the DirectX 6.1 files). src/win98_wininit.h.
-    Win98Wininit::Run(Files::System(), logger);
-    if (HostRegistry::SyncDirectXVersion())
+    if (!XpRuntime::standalone) Win98Wininit::Run(Files::System(), logger);
+    if (!XpRuntime::standalone && HostRegistry::SyncDirectXVersion())
         printf("NEO98 HOST DirectX version repaired from installed 9.0c runtime files\n");
     // SYSTEM.INI still names the display adapter of the machine Win98 was
     // installed on; the file says what the port is from the first start on
     // (README.md, "Outside Device Manager").
-    if (ProfileFiles::System().SyncHardware())
+    if (!XpRuntime::standalone && ProfileFiles::System().SyncHardware())
         printf("NEO98 HOST SYSTEM.INI names the display adapter of the port\n");
-    if (ProfileFiles::System().SyncOemInfo())
-        printf("NEO98 HOST OEMINFO.INI names NEO98 and its GitHub repository\n");
-    if (ProfileFiles::System().SyncOemLogo())
-        printf("NEO98 HOST OEMLOGO.BMP shows the NEO98 icon\n");
+    if (native_xp && !XpRuntime::standalone) {
+        if (ProfileFiles::System().SyncOemInfo(HostXP::OemInfo))
+            printf("NEO98 HOST OEMINFO.INI names the neoXP compatibility host\n");
+#ifdef __APPLE__
+        const auto logo = HostMenu::XpOemLogo();
+        if (!logo.empty() && ProfileFiles::System().SyncOemLogo(logo.data(), unsigned(logo.size())))
+            printf("NEO98 HOST OEMLOGO.BMP shows the neoXP icon\n");
+#endif
+    } else if (!native_xp) {
+        if (ProfileFiles::System().SyncOemInfo())
+            printf("NEO98 HOST OEMINFO.INI names NEO98 and its GitHub repository\n");
+        if (ProfileFiles::System().SyncOemLogo())
+            printf("NEO98 HOST OEMLOGO.BMP shows the NEO98 icon\n");
+    }
     // The DOS machine sees the same drives as the Windows side: the Win98
     // tree as C: with the writes in the same host directory the Windows side
     // writes its C: to, every mounted host directory under its own letter.
@@ -2139,6 +2194,11 @@ int main(int real_argc, char **real_argv)
     // sound before it starts the shell (X86::Application::PlayStartupSound).
     // A program started on its own (--exe, a game machine with its game in
     // place of the shell) is the start of that program and has none.
+    if (native_xp) {
+        if (const char *helper = XpCompat::InstalledHelper(tree_options.exe)) tree_options.exe = helper;
+        if (!start_directory && XpCompat::SystemLauncher(tree_options.exe)) start_directory = "C:\\WINDOWS";
+        if (!start_directory && XpRuntime::standalone) start_directory = "C:\\My Documents";
+    }
     const bool windows_start =
         tree_options.exe && !command && !strcasecmp(tree_options.exe, "C:\\WINDOWS\\EXPLORER.EXE");
     if (windows_start) {
@@ -2300,7 +2360,7 @@ int main(int real_argc, char **real_argv)
         }
     };
     // The window of a game machine carries the name of its game.
-    static const std::string window_name = game_machine_folder.empty() ? std::string(native_xp ? "neoXP - Native compatibility desktop" : neo_me ? "NeoMe - Windows Me on ARM64" : "Neo98 - Windows 98 on ARM64")
+    static const std::string window_name = game_machine_folder.empty() ? std::string(XpRuntime::standalone ? "neoXP - Standalone XP application" : native_xp ? "neoXP - Native compatibility desktop" : neo_me ? "NeoMe - Windows Me on ARM64" : "Neo98 - Windows 98 on ARM64")
                                                                        : HostGameMachine::Leaf(game_machine_folder);
     SDL_Window *window = SDL_CreateWindow(window_name.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                           800 * scale, 600 * scale,
@@ -2403,7 +2463,7 @@ int main(int real_argc, char **real_argv)
     // makes no game machines. The machine folder is the one of the settings,
     // or the Win98 folder the command line names as drive C:. (A game
     // machine has the items of its saved states instead, serve_states.)
-    const std::string games_of = !game_machine_folder.empty() ? std::string()
+    const std::string games_of = native_xp || !game_machine_folder.empty() ? std::string()
                                  : app_mode ? RealPath(settings.machine)
                                  : drive_root && HostSettings::Ready(drive_root) ? RealPath(drive_root) : std::string();
     if (!games_of.empty() && HostGameMenu::Install(games_of, HostSettings::DriveC(games_of))) {
@@ -3120,7 +3180,11 @@ int main(int real_argc, char **real_argv)
     // launcher that starts the game and leaves, a setup helper, a video
     // player are all the game. Processes Win98 keeps out of the task list
     // (DDHELP) do not count, as in LiveChildren.
-    auto game_goes_on = [&]() { return !game_machine_folder.empty() && X86::Application::LiveChildren() != 0; };
+    // XP CONTROL.EXE normally starts a child and exits immediately.
+    const bool xp_launcher = XpRuntime::standalone || (native_xp && XpCompat::SystemLauncher(tree_options.exe));
+    auto game_goes_on = [&]() {
+        return (xp_launcher || !game_machine_folder.empty()) && X86::Application::LiveChildren() != 0;
+    };
     const char *reboot_reason = "reboot";
     unsigned shots = 0, held_vk[256] = {}, held_scan[256] = {};
     int last_mouse_x = -1, last_mouse_y = -1;
@@ -3353,7 +3417,7 @@ int main(int real_argc, char **real_argv)
             return;
         }
         const unsigned tray = User::FindWindow("Shell_TrayWnd", nullptr);
-        if (!(tray && User::IsVisible(tray)) &&
+        if (!XpRuntime::standalone && !(tray && User::IsVisible(tray)) &&
             std::chrono::steady_clock::now() - host_start < std::chrono::seconds(20))
             return;
         for (const auto &guest : pending_opens) X86::Application::RequestOpen(guest.c_str());
@@ -3389,7 +3453,8 @@ int main(int real_argc, char **real_argv)
         settings.pause_unfocused = pause_unfocused;
         settings.cdrom = cdrom_source;
         if (!drive_d_session) settings.drives['D' - 'A'] = menu_state.drive_d;
-        if (!HostSettings::Save(settings)) printf("NEO98 HOST settings: cannot write %s\n", HostSettings::File().c_str());
+        if (!HostSettings::Save(settings, native_xp ? "neoXP" : "Neo98"))
+            printf("NEO98 HOST settings: cannot write %s\n", HostSettings::File().c_str());
         else printf("NEO98 HOST settings saved\n");
         fflush(stdout);
     };
@@ -4403,6 +4468,7 @@ int main(int real_argc, char **real_argv)
                 info.settings_file = HostSettings::File();
                 info.machine = app_mode ? settings.machine : std::string();
                 info.drive_c = drive_root ? drive_root : "RAM";
+                if (native_xp && app_mode && drive_root) info.machine = HostSettings::Parent(info.drive_c);
                 info.logs = app_mode ? HostSettings::LogDirectory() : std::string("build");
                 info.cdrom = cdrom_source;
                 info.cdrom_letter = menu_state.cdrom_letter;
@@ -4829,7 +4895,8 @@ int main(int real_argc, char **real_argv)
     }
     const std::string dock_directory = HostSettings::Directory() + "/Programme";
     const std::string dock_helper = HostSettings::Parent(HostSettings::Executable()) + "/neo98-dock-helper";
-    const std::string dock_fallback = HostSettings::Exists(HostSettings::Resource("Neo98.icns")) ? HostSettings::Resource("Neo98.icns") : std::string();
+    const auto dock_icon = HostSettings::Resource(native_xp ? "neoXP.icns" : "Neo98.icns");
+    const std::string dock_fallback = HostSettings::Exists(dock_icon) ? dock_icon : std::string();
     bool dock_running = false;
     auto last_dock = std::chrono::steady_clock::now();
     // When the host last took the front by itself (its start, a second
@@ -6939,7 +7006,8 @@ int main(int real_argc, char **real_argv)
             static bool said = false;
             if (!said) {
                 said = true;
-                printf("NEO98 HOST game machine: first process %s code=%u, %u more running\n",
+                printf("NEO98 HOST %s: first process %s code=%u, %u more running\n",
+                       xp_launcher ? "neoXP" : "game machine",
                        a->Status() == X86::Application::Exited ? "exited" : "failed", a->ExitCode(), X86::Application::LiveChildren());
                 fflush(stdout);
             }
@@ -6972,7 +7040,11 @@ int main(int real_argc, char **real_argv)
             }
             // A game machine ends with its game; nobody has to close a last
             // picture. After a failure the person learns where the report is.
-            else if (!game_machine_folder.empty()) {
+            else if (xp_launcher && a->Status() == X86::Application::Exited) {
+                // The standalone Finder launcher is done when its last
+                // guest window exits. Release the profile for the next app.
+                running = false;
+            } else if (!game_machine_folder.empty()) {
                 printf("NEO98 HOST game machine ends (%s)\n", a->Status() == X86::Application::Exited ? "the game has ended" : "the game failed");
                 fflush(stdout);
                 if (a->Status() == X86::Application::Failed)

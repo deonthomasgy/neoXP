@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "../src/xp_nt_profile.h"
+#include <cstdio>
+#include <cstring>
+#include <strings.h>
+#include <vector>
+
+// Read a bounded subset of XP REGF from the user's extracted C folder.
+// No mounted NT volume, Windows service or writes to an NT hive are needed.
+namespace HostXpRegistry {
+using Bytes = std::vector<unsigned char>;
+struct View {
+    const unsigned char *p = nullptr;
+    unsigned n = 0;
+    unsigned word(unsigned at) const {
+        return at <= n && n-at >= 2 ? unsigned(p[at]) | (unsigned(p[at+1])<<8) : 0;
+    }
+    unsigned dword(unsigned at) const {
+        return at <= n && n-at >= 4 ? word(at) | (word(at+2)<<16) : 0;
+    }
+    bool tag(char a, char b) const { return n >= 2 && p[0] == a && p[1] == b; }
+    bool matches(unsigned at, unsigned length, bool compressed, const char *name) const {
+        const unsigned stride = compressed ? 1 : 2;
+        if (at > n || length > n-at || length != stride*strlen(name)) return false;
+        auto folded = [](unsigned c) { return c >= 'a' && c <= 'z' ? c-32 : c; };
+        for (unsigned i=0; i<length; i+=stride) {
+            unsigned ch = compressed ? p[at+i] : word(at+i);
+            if (folded(ch) != folded(static_cast<unsigned char>(name[i/stride]))) return false;
+        }
+        return true;
+    }
+};
+
+class Hive {
+    View bins;
+    View cell(unsigned at) const {
+        if ((at&7) || at > bins.n || bins.n-at < 8) return {};
+        const unsigned size = 0u-bins.dword(at);
+        // An allocated cell has a negative, eight-byte aligned length.
+        if (size < 8 || (size&7) || size > bins.n-at) return {};
+        return {bins.p+at+4,size-4};
+    }
+    template<class Visitor>
+    bool visit(View list, Visitor &visitor, unsigned depth, unsigned &budget) const {
+        if (!depth || list.n < 4) return false;
+        const bool indirect = list.tag('r','i');
+        const unsigned stride = list.tag('l','h') || list.tag('l','f') ? 8 :
+                                indirect || list.tag('l','i') ? 4 : 0;
+        const unsigned count = list.word(2);
+        if (!stride || count > (list.n-4)/stride || count > budget) return false;
+        budget -= count;
+        for (unsigned i=0; i<count; ++i) {
+            View item = cell(list.dword(4+i*stride));
+            if (indirect) {
+                if (visit(item,visitor,depth-1,budget)) return true;
+            } else if (item.n >= 76 && item.tag('n','k') && item.word(72) <= item.n-76 &&
+                       visitor(item)) return true;
+        }
+        return false;
+    }
+public:
+    View root;
+    explicit Hive(const Bytes &file) {
+        if (file.size() < 0x2000 || file.size() > 64*1024*1024 ||
+            std::memcmp(file.data(),"regf",4) || std::memcmp(file.data()+4096,"hbin",4)) return;
+        const View base{file.data(),4096};
+        const unsigned size = base.dword(40);
+        if (!size || size > file.size()-4096) return;
+        bins = {base.p+4096,size};
+        root = cell(base.dword(36));
+        if (root.n < 76 || !root.tag('n','k')) root = {};
+    }
+    template<class Visitor>
+    void children(View parent, Visitor visitor) const {
+        if (parent.n < 76 || !parent.dword(20)) return;
+        unsigned budget = 65536;
+        visit(cell(parent.dword(28)), visitor, 8, budget);
+    }
+    View child(View parent, const char *key) const {
+        View found{};
+        children(parent,[&](View item) {
+            if (!item.matches(76,item.word(72),item.word(2)&32,key)) return false;
+            found = item;
+            return true;
+        });
+        return found;
+    }
+    View value(View key, const char *name, unsigned type) const {
+        if (key.n < 76) return {};
+        const unsigned count = key.dword(36);
+        View list = cell(key.dword(40));
+        if (count > list.n/4 || count > 16384) return {};
+        for (unsigned i=0; i<count; ++i) {
+            View vk = cell(list.dword(4*i));
+            if (vk.n < 20 || !vk.tag('v','k') || vk.dword(12) != type ||
+                !vk.matches(20,vk.word(2),vk.word(16)&1,name)) continue;
+            const unsigned length = vk.dword(4), size = length & 0x7fffffff;
+            View data = length >> 31 ? View{vk.p+8,4} : cell(vk.dword(8));
+            if (size && size <= data.n) return {data.p,size};
+        }
+        return {};
+    }
+    const char *copy(View key, const char *name, XpNt::Profile &profile, const char *path) const {
+        View data = value(key,name,1);
+        if (!data.n || (data.n&1) || profile.count >= sizeof profile.values/sizeof *profile.values) return nullptr;
+        auto &entry = profile.values[profile.count];
+        if (data.n/2 > sizeof entry.text || std::strlen(path) >= sizeof entry.path) return nullptr;
+        unsigned i=0;
+        for (; i<data.n/2; ++i) {
+            const unsigned c = data.word(2*i);
+            if (!c) break;
+            if (i+1 == sizeof entry.text) return nullptr;
+            // The Win9x registry provider expects single-byte text.
+            entry.text[i] = c < 128 || (c >= 160 && c < 256) ? char(c) : '?';
+        }
+        entry.text[i] = 0;
+        entry.name = name;
+        entry.type = 1;
+        std::strcpy(entry.path,path);
+        ++profile.count;
+        return entry.text;
+    }
+};
+
+// Supply the active XP profile to SYSDM's Hardware Profiles dialog. The
+// virtual machine's device tree is separate from the offline NT install.
+inline void HardwareProfile(const Hive &hive, View control, XpNt::Profile &profile)
+{
+    const View config = hive.child(control,"IDConfigDB");
+    const auto active = hive.value(config,"CurrentConfig",4);
+    if (active.n != 4 || !active.dword(0) || active.dword(0) > 9999) return;
+    char id[12], path[96];
+    std::snprintf(id,sizeof id,"%04u",active.dword(0));
+    constexpr auto base = XpNt::Profile::config;
+    std::snprintf(path,sizeof path,"%s\\Hardware Profiles\\%s",base,id);
+    const auto profiles = hive.child(config,"Hardware Profiles");
+    const View selected = hive.child(profiles,id), pristine = hive.child(profiles,"0000");
+    // XP subtracts the hidden 0000 template from the key count before
+    // sizing its array. Publishing just the active key would underallocate.
+    if (!selected.n || !hive.value(pristine,"Pristine",4).dword(0) ||
+        profile.count + 12 > sizeof profile.values/sizeof *profile.values) return;
+    auto number = [&](View key, const char *name, const char *target) {
+        const auto data = hive.value(key,name,4);
+        if (data.n != 4 || profile.count >= sizeof profile.values/sizeof *profile.values) return;
+        auto &entry = profile.values[profile.count];
+        if (std::strlen(target) >= sizeof entry.path) return;
+        entry.name = name;
+        std::strcpy(entry.path,target);
+        entry.type = 4;
+        std::memcpy(entry.text,data.p,4);
+        ++profile.count;
+    };
+    if (!hive.copy(selected,"FriendlyName",profile,path)) return;
+    constexpr char zero[] = "System\\CurrentControlSet\\Control\\IDConfigDB\\Hardware Profiles\\0000";
+    number(pristine,"Pristine",zero);
+    for (const char *name : {"CurrentConfig","UserWaitInterval","IsPortable"})
+        number(config,name,base);
+    for (const char *name : {"PreferenceOrder","Aliasable","Cloned","DockState"})
+        number(selected,name,path);
+}
+
+inline bool Software(const Bytes &data, XpNt::Profile &profile)
+{
+    const Hive hive(data);
+    auto key = hive.child(hive.child(hive.child(hive.root,"Microsoft"),"Windows NT"),"CurrentVersion");
+    if (!key.n) return false;
+    auto get = [&](const char *name) { return hive.copy(key,name,profile,XpNt::Profile::current); };
+    auto &v = profile.version;
+    const char *version = get("CurrentVersion"), *build = get("CurrentBuildNumber");
+    if (!version || std::strcmp(version,"5.1") || !build || std::strcmp(build,"2600")) return false;
+    v.major = 5; v.minor = 1; v.build = 2600;
+    if (const char *sp = get("CSDVersion")) {
+        if (std::strlen(sp) < sizeof v.service_pack) std::strcpy(v.service_pack,sp);
+        unsigned level = 0;
+        if (std::sscanf(sp,"Service Pack %2u",&level) == 1) v.sp_major = static_cast<unsigned short>(level);
+    }
+    const char *name = get("ProductName");
+    if (name && std::strstr(name,"Home")) v.suite |= 0x0200;
+    for (const char *field : {"RegisteredOwner","RegisteredOrganization","ProductId","SystemRoot",
+                              "CurrentType","CurrentBuild","BuildLab","PathName","SourcePath"})
+        get(field);
+    // The XP Start panel resolves these commands by CLSID. Import only
+    // their display names. Do not replace any of the guest's COM servers.
+    const auto commands = hive.child(hive.child(hive.root,"Classes"),"CLSID");
+    for (const char *clsid : {"{2559A1F0-21D7-11D4-BDAF-00C04F60B9F0}",
+                              "{2559A1F1-21D7-11D4-BDAF-00C04F60B9F0}",
+                              "{2559A1F3-21D7-11D4-BDAF-00C04F60B9F0}"}) {
+        char path[96];
+        std::snprintf(path,sizeof path,"Software\\Classes\\CLSID\\%s",clsid);
+        hive.copy(hive.child(commands,clsid),"",profile,path);
+    }
+    return true;
+}
+
+// Decode only SCM configuration, never service-specific Parameters or
+// Security subkeys. Paths here are strings for QueryServiceConfig. They
+// are never interpreted as host paths or as commands.
+inline void Services(const Hive &hive, View services)
+{
+    using namespace XpNt;
+    service_count = 0;
+    unsigned remaining = 4096;
+    hive.children(services,[&](View key) {
+        if (!remaining || service_count == sizeof XpNt::services/sizeof(Service)) return true;
+        --remaining;
+        if (key.dword(36) > 256) return false;
+        auto number = [&](const char *name, unsigned fallback) {
+            const View v = hive.value(key,name,4);
+            return v.n == 4 ? v.dword(0) : fallback;
+        };
+        Service s{};
+        s.type = number("Type",0);
+        s.start = number("Start",~0u);
+        const unsigned base = s.type & ~0x100u;
+        if (s.start > 4 || !base || base > 32 || (base & (base-1)) ||
+            (s.type != base && base < 16)) return false;
+        const unsigned bytes = key.word(72), stride = (key.word(2)&32) ? 1 : 2;
+        if (!bytes || bytes%stride || bytes/stride >= sizeof s.name) return false;
+        for (unsigned i=0; i<bytes; i+=stride) {
+            unsigned ch = stride == 1 ? key.p[76+i] : key.word(76+i);
+            if (ch < 32 || ch > 255 || ch == '\\' || ch == '/') return false;
+            s.name[i/stride] = char(ch);
+        }
+        for (unsigned i=0; i<service_count; ++i)
+            if (!strcasecmp(s.name,XpNt::services[i].name)) return false;
+        s.error = number("ErrorControl",1);
+        s.tag = number("Tag",0);
+        auto copy = [&](const char *name, auto &dest) {
+            auto data = hive.value(key,name,1);
+            if (!data.n) data = hive.value(key,name,2); // REG_EXPAND_SZ
+            if ((data.n&1) || data.n/2 > sizeof dest) return;
+            for (unsigned i=0; i<data.n/2; ++i) {
+                const unsigned c = data.word(2*i);
+                if (!c) return;
+                if (i+1 >= sizeof dest) { dest[0] = 0; return; }
+                dest[i] = c < 128 || (c >= 160 && c < 256) ? char(c) : '?';
+            }
+        };
+        copy("DisplayName",s.display);
+        copy("Description",s.description);
+        copy("ImagePath",s.path);
+        copy("Group",s.group);
+        copy("ObjectName",s.account);
+        // QueryServiceConfig represents service and load-order group
+        // dependencies in a single MULTI_SZ, with '+' on group names.
+        unsigned pos = 0;
+        auto dependencies = [&](const char *name, bool groups) {
+            const auto list = hive.value(key,name,7);
+            if ((list.n&1) || list.n/2 > sizeof s.dependencies) return false;
+            for (unsigned i=0; i<list.n/2 && list.word(i*2); ) {
+                if (pos+2 >= sizeof s.dependencies) return false;
+                if (groups) s.dependencies[pos++] = '+';
+                while (i<list.n/2 && list.word(i*2)) {
+                    const auto ch = list.word(i*2);
+                    if (pos+2 >= sizeof s.dependencies || ch > 255) return false;
+                    s.dependencies[pos++] = char(ch);
+                    ++i;
+                }
+                if (i == list.n/2) return false;
+                ++i;
+                ++pos;
+            }
+            return true;
+        };
+        if (dependencies("DependOnService",false) && dependencies("DependOnGroup",true))
+            XpNt::services[service_count++] = s;
+        return false;
+    });
+}
+
+inline void System(const Bytes &data, XpNt::Profile &profile)
+{
+    XpNt::service_count = 0;
+    XpNt::computer_name[0] = 0;
+    const Hive hive(data);
+    const auto select = hive.value(hive.child(hive.root,"Select"),"Current",4);
+    const auto number = select.dword(0);
+    if (!number || number > 999) return;
+    char key[20];
+    std::snprintf(key,sizeof key,"ControlSet%03u",number);
+    const auto current = hive.child(hive.root,key);
+    auto control = hive.child(current,"Control");
+    hive.copy(hive.child(control,"ProductOptions"),"ProductType",profile,XpNt::Profile::options);
+    const auto computer = hive.child(hive.child(control,"ComputerName"),"ComputerName");
+    if (const char *name = hive.copy(computer,"ComputerName",profile,XpNt::Profile::computer))
+        if (std::strlen(name) < sizeof XpNt::computer_name) std::strcpy(XpNt::computer_name,name);
+    Services(hive,hive.child(current,"Services"));
+    HardwareProfile(hive,control,profile);
+    const auto csd = hive.value(hive.child(control,"Windows"),"CSDVersion",4);
+    if (csd.n == 4) {
+        profile.version.sp_major = (csd.dword(0)>>8) & 255;
+        profile.version.sp_minor = csd.dword(0) & 255;
+    }
+}
+}

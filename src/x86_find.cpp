@@ -4,6 +4,8 @@
 #include "../build/generated/notepad_program.h"
 #endif
 #include "x86_app.h"
+#include "x86_xp_compat.h"
+#include "xp_runtime.h"
 #include "win98_file_dialog.h"
 #include <stdio.h>
 #include <string.h>
@@ -26,7 +28,9 @@ const unsigned char *Application::CommonResource(unsigned type, unsigned id, uns
         if (!common_dialog_image) return nullptr;
 #ifdef NEO98_RUNTIME_CONTENT
         unsigned handle = 0, status = 0, done = 0;
-        if (!files.Open("C:\\WINDOWS\\SYSTEM\\COMDLG32.DLL", 1, 3, 3, 0, handle, status))
+        const char *path = XpRuntime::standalone ? "C:\\WINDOWS\\system32\\comdlg32.dll" :
+                                                   "C:\\WINDOWS\\SYSTEM\\COMDLG32.DLL";
+        if (!files.Open(path, 1, 3, 3, 0, handle, status))
         {
             if (!files.Size(handle, common_dialog_size) && common_dialog_size &&
                 common_dialog_size <= 16u * 1024 * 1024)
@@ -100,6 +104,16 @@ struct Application::FindEnvironment final : Win98Find::Environment
         if (!strcmp(name, "SetDialogError"))
         {
             app.CommonDialogError(a[0]);
+            return 0;
+        }
+        // FINDREPLACEA and W share a 32-bit layout. Keep XP Notepad's original
+        // guest structure for modeless notifications. Convert the two edit
+        // fields when the dialog takes or returns their contents.
+        if (app.xp_compatibility && XpCompat::Notepad(app.modules[0].path) &&
+            (!strcmp(name, "GetDlgItemTextA") || !strcmp(name, "SetDlgItemTextA"))) {
+            const bool get = !strcmp(name, "GetDlgItemTextA");
+            unsigned args[16] = {a[0], a[1], a[2], get ? a[3] : 0}, result = 0;
+            if (app.XpUnicodeApi(get ? "GetDlgItemTextW" : "SetDlgItemTextW", args, result)) return result;
             return 0;
         }
         // A notification for a 16-bit caller carries the far pointer of its

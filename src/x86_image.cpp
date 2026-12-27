@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "x86_app.h"
+#include "xp_runtime.h"
 #include "user_settings.h"
 #include <string.h>
 #include <stdlib.h>
@@ -130,6 +131,12 @@ struct Application::ImageResources final:IR::Environment {
   if(!r){app.last_error=8;return 0;}
   Pe32::Image::ResourceKey key;unsigned short wide[260];if(!app.ResourceName(name.value,key,wide))return 0;
   if(module==SystemImageInstance){
+   if(XpRuntime::standalone){
+    if(!key.name)for(const auto &v:XpRuntime::images)if(v.type==type&&v.id==key.id) {
+      *r={true,0,unsigned(v.data.size()),type,v.data.data(),nullptr};return slot+1;
+    }
+    app.last_error=1814;return 0;
+   }
    const char*text=name.text?app.ReadString(name.value):nullptr;
    for(const auto&v:OriginalImageResources)if(v.Size()&&v.type==type&&((key.name&&EqualImageName(v.name,text))||(!key.name&&!v.name[0]&&v.id==key.id))){*r={true,0,v.Size(),type,v.data,nullptr};return slot+1;}
    app.last_error=1814;return 0;

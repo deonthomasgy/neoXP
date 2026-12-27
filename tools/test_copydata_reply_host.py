@@ -8,8 +8,9 @@ while the window procedure still runs. TAPISRV answers a TAPI request with
 ReplyMessage and reads dwData afterwards: the next message had taken the
 memory, and Age of Empires II lost TAPISRV at the start of a mission.
 
-tools/copydata_reply_fixture.c is receiver and sender; the exit code names
-the first step that failed.
+tools/copydata_reply_fixture.c also checks that SendNotifyMessage copies a
+WM_SETTINGCHANGE string before returning to the sender. Me's DESK.CPL gives
+Explorer an address in the control panel when applying display settings.
 
     build/analysis-venv/bin/python tools/test_copydata_reply_host.py [host binary]
 """
@@ -27,7 +28,7 @@ IMPORTS = {
                  'CreateProcessA': 40, 'Sleep': 4},
     'USER32': {'RegisterClassA': 4, 'CreateWindowExA': 48, 'DefWindowProcA': 16, 'GetMessageA': 16,
                'DispatchMessageA': 4, 'PostMessageA': 16, 'SendMessageA': 16, 'FindWindowA': 8,
-               'ReplyMessage': 4, 'SetTimer': 16},
+               'ReplyMessage': 4, 'SetTimer': 16, 'SendNotifyMessageA': 16, 'InSendMessageEx': 4},
 }
 
 
@@ -78,7 +79,7 @@ def main():
     drive = out / 'drive-c'
     shutil.rmtree(drive, ignore_errors=True)
     subprocess.run(['cp', *(['-c'] if __import__('sys').platform == 'darwin' else ['--reflink=auto']), '-R', str(win98_c.FOLDER.resolve()), str(drive)], check=True)
-    checks = {f'the copy outlives ReplyMessage ({engine or "default engine"})': run(binary, out, drive, engine)
+    checks = {f'copies outlive ReplyMessage and SendNotifyMessage ({engine or "default engine"})': run(binary, out, drive, engine)
               for engine in ('',)}
     shutil.rmtree(drive, ignore_errors=True)
     for name, okay in checks.items():

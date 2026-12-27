@@ -165,7 +165,23 @@ unsigned Application::EnvironmentApi(ApiName name, const unsigned *a)
     unsigned result = 0;
     if (API_IS(name,"GetEnvironmentStrings") || API_IS(name,"GetEnvironmentStringsA")) result = GetStrings(e);
     else if (API_IS(name,"FreeEnvironmentStringsA")) result = FreeStrings(e, a[0]);
-    else if (API_IS(name,"GetEnvironmentVariableA")) result = GetPublic(e, a[0], a[1], a[2]);
+    else if (API_IS(name,"GetEnvironmentVariableA")) {
+        result = GetPublic(e, a[0], a[1], a[2]);
+        // The compatibility shell resolves Run commands through public PATH,
+        // while its DLL loader uses the earlier DOS environment directly.
+        // Make installed XP programs searchable without changing DLL binding.
+        char key[5];
+        if (result && xp_compatibility && !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
+            virtual_memory.Access(a[0],sizeof key,false) &&
+            Read(a[0], key, sizeof key) && !key[4] && !strcasecmp(key, "PATH")) {
+            constexpr char system[] = ";C:\\WINDOWS\\SYSTEM32";
+            const unsigned length = result >= a[2] ? result - 1 : result;
+            if (length + sizeof system > a[2]) result = length + sizeof system;
+            else if (virtual_memory.Access(a[1],length + sizeof system,true) &&
+                     Store(a[1] + length, system, sizeof system)) result = length + sizeof system - 1;
+            else { last_error = 87; result = 0; }
+        }
+    }
     else if (API_IS(name,"SetEnvironmentVariableA")) result = SetPublic(e, a[0], a[1]);
     else if (API_IS(name,"ExpandEnvironmentStringsA")) result = ExpandPublic(e, a[0], a[1], a[2]);
     else { Fail("Unknown process environment API"); return 0; }

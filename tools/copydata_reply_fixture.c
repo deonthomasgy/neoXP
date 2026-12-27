@@ -4,8 +4,9 @@
 // go on. TAPISRV answers a request that way and reads dwData afterwards.
 // Started without arguments this is the receiver; it starts itself again
 // with "S" as the sender. The sender sends the block, then a WM_SETTEXT whose
-// string wants memory of the same size in the receiver. The exit code of the
-// receiver names the first step that failed.
+// string wants memory of the same size in the receiver. It also sends an
+// asynchronous WM_SETTINGCHANGE as Me's DESK.CPL does when saving settings.
+// The exit code of the receiver names the first step that failed.
 typedef unsigned U;
 typedef struct { int x, y; } POINT;
 typedef struct { U hwnd, message, wParam, lParam, time; POINT pt; } MSG;
@@ -21,6 +22,8 @@ API int GetMessageA(MSG *, U, U, U);
 API U DispatchMessageA(const MSG *);
 API int PostMessageA(U, U, U, U);
 API U SendMessageA(U, U, U, U);
+API U SendNotifyMessageA(U, U, U, U);
+API U InSendMessageEx(U);
 API U FindWindowA(const char *, const char *);
 API int ReplyMessage(U);
 API U SetTimer(U, U, U, void *);
@@ -33,10 +36,19 @@ API void ExitProcess(U);
 
 static const char klass[] = "Neo98CopyDataReply";
 static const char payload[16] = "HELLO-COPYDATA!";
-static U verdict, checked, answered;
+static U verdict, checked, answered, notified;
 
 static U __stdcall proc(U hwnd, U message, U wparam, U lparam)
 {
+    if (message == 0x1a && wparam == 0x1234)
+    {
+        const char *text = (const char *)lparam;
+        if ((InSendMessageEx(0) & 3) != 2 && !verdict) verdict = 8;
+        for (U i = 0; i < sizeof payload && !verdict; ++i)
+            if (!text || text[i] != payload[i]) verdict = 9;
+        notified = 1;
+        return 0;
+    }
     if (message == 0x4a)
     {
         const COPYDATASTRUCT *copy = (const COPYDATASTRUCT *)lparam;
@@ -72,6 +84,12 @@ static void sender(void)
     // 12 bytes of COPYDATASTRUCT and 16 of data: a string of the same size.
     static const char text[28] = "XXXXXXXXXXXXXXXXXXXXXXXXXXX";
     SendMessageA(target, 0x0c, 0, (U)text);
+    // Both instances map this variable at the same address. The receiver's
+    // bytes are zero. It must get the sender's text as it was when queued.
+    static volatile char section[sizeof payload];
+    for (U i = 0; i < sizeof payload; ++i) section[i] = payload[i];
+    SendNotifyMessageA(target, 0x1a, 0x1234, (U)section);
+    section[0] = 0;
     PostMessageA(target, 0x8002, result, 0);
     ExitProcess(0);
 }
@@ -97,6 +115,6 @@ void mainCRTStartup(void)
     if (!CreateProcessA(0, command, 0, 0, 0, 0, 0, 0, &start, &made)) ExitProcess(4);
     SetTimer(window, 1, 15000, 0);
     MSG m;
-    while (!(checked && answered) && verdict != 6 && GetMessageA(&m, 0, 0, 0) > 0) DispatchMessageA(&m);
+    while (!(checked && answered && notified) && !verdict && GetMessageA(&m, 0, 0, 0) > 0) DispatchMessageA(&m);
     ExitProcess(verdict);
 }

@@ -2,10 +2,16 @@
 // The macOS menu bar of the host window; see tools/host_menu.h and
 //
 #include "host_menu.h"
+#include "host_xp.h"
+#include "../src/xp_runtime.h"
+#include "../src/neo98_oem_logo.h"
+#include "../src/xp_luna.h"
 #import <AppKit/AppKit.h>
+#import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>
 #include <Carbon/Carbon.h>
 #include <SDL.h>
+#include <algorithm>
 #include <deque>
 #include <string>
 #include <unistd.h>
@@ -201,7 +207,9 @@ std::string com_endpoints[4];
         Push(Action::Edit, 'V');
     else if ([name isEqualToString:@"open-program"])
     {
-        const auto path = Choose(@"Open a program or document in Windows 98", true, false);
+        const auto path = Choose(XpRuntime::standalone ? @"Open an XP program" :
+                                  HostXP::NativeHost() ? @"Open a program or document in neoXP"
+                                                      : @"Open a program or document in Windows 98", true, false);
         if (!path.empty())
             Push(Action::Open, 0, path);
     }
@@ -218,9 +226,11 @@ std::string com_endpoints[4];
     {
         [NSApp activateIgnoringOtherApps:YES];
         [NSApp orderFrontStandardAboutPanelWithOptions:@{
-            NSAboutPanelOptionApplicationName : @"Neo98",
+            NSAboutPanelOptionApplicationName : HostXP::NativeHost() ? @"neoXP" : @"Neo98",
             NSAboutPanelOptionCredits : [[NSAttributedString alloc]
-                initWithString:@"Windows 98 applications on your Apple silicon Mac."],
+                initWithString:XpRuntime::standalone ? @"Standalone Windows XP applications on Apple silicon." : HostXP::NativeHost()
+                    ? @"Windows XP Explorer on Apple silicon with Windows Me compatibility libraries."
+                    : @"Windows 98 applications on your Apple silicon Mac."],
         }];
     }
 }
@@ -394,6 +404,53 @@ std::string Leaf(std::string path)
 
 namespace HostMenu
 {
+std::vector<unsigned char> XpOemLogo()
+{
+    using namespace Neo98OemLogo;
+    using namespace HostSettings;
+    @autoreleasepool
+    {
+        // Avoid creating an NSApplication before SDL starts, including in
+        // headless runs. The unbundled host uses the checkout's icon.
+        const auto path = BundleContents().empty()
+            ? Parent(Parent(Parent(Executable()))) + "/docs/images/neoxp-icon.png"
+            : Resource("neoXP.icns");
+        NSString *file = [NSString stringWithUTF8String:path.c_str()];
+        if (!file) return {};
+        CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:file], nullptr);
+        if (!source) return {};
+        NSDictionary *options = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
+                                  (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize : @(Height)};
+        CGImageRef icon = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+        CFRelease(source);
+        if (!icon) return {};
+        std::vector<unsigned char> pixels(Width * Height * 4);
+        CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef context = CGBitmapContextCreate(pixels.data(), Width, Height, 8, Width * 4, color,
+            kCGBitmapByteOrder32Big | kCGImageAlphaNoneSkipLast);
+        CGColorSpaceRelease(color);
+        if (!context) { CGImageRelease(icon); return {}; }
+        // Match the guest dialog face. XP displays the bitmap verbatim.
+        if (XpLuna::enabled) CGContextSetRGBFillColor(context, 236.0 / 255, 233.0 / 255, 216.0 / 255, 1);
+        else CGContextSetRGBFillColor(context, 192.0 / 255, 192.0 / 255, 192.0 / 255, 1);
+        CGContextFillRect(context, CGRectMake(0, 0, Width, Height));
+        const CGFloat w = CGImageGetWidth(icon), h = CGImageGetHeight(icon);
+        const CGFloat scale = std::min(Width / w, Height / h);
+        CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+        CGContextDrawImage(context, CGRectMake((Width - scale * w) / 2, (Height - scale * h) / 2,
+                                                scale * w, scale * h), icon);
+        CGContextRelease(context);
+        CGImageRelease(icon);
+        std::vector<unsigned char> bmp(Bytes);
+        WriteHeader(bmp.data());
+        for (unsigned y = 0; y < Height; ++y)
+            for (unsigned x = 0; x < Width; ++x)
+                for (unsigned c = 0; c < 3; ++c)
+                    bmp[Header + (Height - 1 - y) * RowBytes + x * 3 + c] = pixels[(y * Width + x) * 4 + 2 - c];
+        return bmp;
+    }
+}
+
 namespace
 {
 NSMenu *DockMenuOfDelegate(id, SEL, NSApplication *);
@@ -485,23 +542,27 @@ bool Install()
         if (!NSApp)
             return false;
         target = [NEO98MenuTarget new];
-        NSMenu *bar = [[NSMenu alloc] initWithTitle:@"Neo98"];
-        NSMenu *app = Submenu(bar, @"Neo98");
-        Item(app, @"About Neo98", @"about", nil);
+        const bool xp = HostXP::NativeHost();
+        NSString *appName = xp ? @"neoXP" : @"Neo98";
+        NSMenu *bar = [[NSMenu alloc] initWithTitle:appName];
+        NSMenu *app = Submenu(bar, appName);
+        Item(app, [@"About " stringByAppendingString:appName], @"about", nil);
         // Hidden in a build that does not update itself (Update).
         update_item = Item(app, @"Check for updates …", @"update", nil);
         update_automatic_item = Item(app, @"Install updates automatically", @"update-automatic", nil);
-        update_automatic_item.toolTip = @"Neo98 asks GitHub once a day for a new version and installs it the next time it starts.";
+        update_automatic_item.toolTip = [NSString stringWithFormat:@"%@ asks GitHub once a day for a new version and installs it the next time it starts.", appName];
         [app addItem:[NSMenuItem separatorItem]];
         Item(app, @"Settings …", @"settings", @",");
         [app addItem:[NSMenuItem separatorItem]];
-        Item(app, @"Quit Neo98", @"quit", @"q");
+        Item(app, [@"Quit " stringByAppendingString:appName], @"quit", @"q");
 
         // What a double click in the Finder does, from an open panel.
         NSMenu *file = Submenu(bar, @"File");
         Item(file, @"Open program …", @"open-program", @"o");
-        Item(file, @"DOS program settings …", @"dos-settings", nil);
-        Item(file, @"Configure another DOS file …", @"dos-settings-file", nil);
+        if (!XpRuntime::standalone) {
+            Item(file, @"DOS program settings …", @"dos-settings", nil);
+            Item(file, @"Configure another DOS file …", @"dos-settings-file", nil);
+        }
 
         // The keys of the Mac for the clipboard. The program in the guest
         // gets Ctrl+X, Ctrl+C or Ctrl+V and does what it does with them; the
@@ -520,7 +581,8 @@ bool Install()
         // The whole machine stands and goes on. With Shift,
         // like the two above: Cmd+P alone would be Win+P for the guest.
         pause_item = Item(machine, @"Pause", @"pause", @"p", NSEventModifierFlagCommand | NSEventModifierFlagShift);
-        pause_unfocused_item = Item(machine, @"Pause when Neo98 loses focus", @"pause-unfocused", nil);
+        pause_unfocused_item = Item(machine, [NSString stringWithFormat:@"Pause when %@ loses focus", appName],
+                                    @"pause-unfocused", nil);
         // The saved states of a game machine; hidden in
         // the normal machine. With Shift like the items above: Cmd and a
         // letter alone is the Windows key and that letter for the guest.
@@ -551,8 +613,11 @@ bool Install()
         for (int port = 0; port < 4; ++port)
             com_items[port] = Item(serial, @"", [NSString stringWithFormat:@"com-%d", port + 1], nil);
         // The microphone of the Mac as the recording device of Windows.
-        microphone_item = Item(machine, @"Microphone in Windows", @"microphone", nil);
-        microphone_item.toolTip = @"Windows programs record through your Mac's microphone. macOS asks for permission on first use.";
+        // neoXP has no microphone usage declaration, so macOS cannot ask for access.
+        if (!xp) {
+            microphone_item = Item(machine, @"Microphone in Windows", @"microphone", nil);
+            microphone_item.toolTip = @"Windows programs record through your Mac's microphone. macOS asks for permission on first use.";
+        }
 
         // The network cable of the guest's card: out, the guest keeps its
         // adapter and address and the network stops answering.
@@ -581,7 +646,8 @@ bool Install()
         // The wheel and the trackpad scroll the window under the pointer;
         // with this item the window with the focus, as Win98 itself does.
         [view addItem:[NSMenuItem separatorItem]];
-        wheel_focus_item = Item(view, @"Mouse wheel scrolls the focused window (Windows 98 behavior)", @"wheel-focus", nil);
+        wheel_focus_item = Item(view, xp ? @"Mouse wheel scrolls the focused window"
+                                        : @"Mouse wheel scrolls the focused window (Windows 98 behavior)", @"wheel-focus", nil);
         // Mission Control and this menu list the guest's windows by title.
         NSMenu *windows = Submenu(bar, @"Window");
         NSApp.windowsMenu = windows;

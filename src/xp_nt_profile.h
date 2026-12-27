@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "xp_nt_version.h"
+
+namespace XpNt {
+// Per-machine configuration from the selected XP control set. The catalog
+// is replaced on profile load, never persisted into a saved guest process.
+struct Service {
+    char name[257], display[257], path[521], group[257], account[257], dependencies[1024];
+    unsigned type, start, error, tag;
+    char description[1025];
+};
+inline Service services[1024] = {};
+inline unsigned service_count = 0;
+inline char computer_name[256] = {};
+
+// A small, read-only view of the imported machine. Restrict the bridge to
+// the keys consumers use. In particular do not copy the entire SOFTWARE
+// hive, opaque installer records, keys or unrelated user data.
+struct Profile {
+    Version version;
+    struct Entry {
+        char path[96]; // also owns the selected Hardware Profiles\#### path
+        const char *name;
+        char text[260];
+        unsigned type = 1;
+    };
+    Entry values[32] = {};
+    unsigned count = 0;
+    static constexpr char current[] = "Software\\Microsoft\\Windows NT\\CurrentVersion";
+    static constexpr char computer[] = "System\\CurrentControlSet\\Control\\ComputerName\\ComputerName";
+    static constexpr char options[] = "System\\CurrentControlSet\\Control\\ProductOptions";
+    static constexpr char config[] = "System\\CurrentControlSet\\Control\\IDConfigDB";
+};
+}

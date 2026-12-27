@@ -3,6 +3,8 @@
 #include "win98_indirect_dialog.h"
 #include "win98_dialog_dispatch.h"
 #include "x86_app.h"
+#include "xp_about.h"
+#include "xp_runtime.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -109,7 +111,7 @@ Application::Dialog *Application::FindDialog(unsigned hwnd)
 void Application::DrawControl(unsigned parent, unsigned control, unsigned dc, const Gdi::RECT &rect,
                               unsigned state)
 {
-    unsigned data[] = {4,
+    unsigned data[] = {User::IsLabel(control) ? 5u : 4u, // ODT_STATIC / ODT_BUTTON
                        User::ControlID(control),
                        0,
                        1,
@@ -218,8 +220,37 @@ unsigned Application::CreateDialogTemplate(const unsigned char *data, unsigned l
     if (!definition->Parse(data, length))
     {
         delete definition;
+        if (xp_compatibility && procedure == XpAbout::Procedure) { last_error = 1812; return 0; }
         Fail("Unsupported or invalid dialog template");
         return 0;
+    }
+    if (xp_compatibility && procedure == XpAbout::Procedure) {
+        char name[128] = {};
+        unsigned i = 0, info[14] = {};
+        for (; i < sizeof name; ++i) {
+            unsigned short ch = 0;
+            if (!parameter || parameter > ~0u - 2*i - 1 || !virtual_memory.Access(parameter + 2*i, 2, false) ||
+                !Read(parameter + 2*i, &ch, 2)) { delete definition; last_error = 998; return 0; }
+            if (!ch) break;
+            name[i] = char(AnsiNarrow(ch));
+        }
+        if (i == sizeof name || !XpAbout::Prepare(*definition, name, GuestDemandInfo(info) ? info[1] : 0)) {
+            delete definition; last_error = 87; return 0;
+        }
+    }
+    if (XpRuntime::standalone && procedure == XpRuntime::FileDialogToken) {
+        // Use XP's own dialog geometry and strings. The native directory
+        // view uses its list box and plain Edit, without the shell's MRU.
+        unsigned kept = 0;
+        for (unsigned i = 0; i < definition->count; ++i) {
+            auto &item = definition->items[i];
+            if (item.id == 1148) continue;
+            if (item.id == 1120) item.style = 0x50910101;
+            if (item.id == 1137) item.style = 0x50210203;
+            if (kept != i) definition->items[kept] = item;
+            ++kept;
+        }
+        definition->count = kept;
     }
     Dialog *slot = dialogs.Take();
     if (!slot)
@@ -1535,6 +1566,14 @@ unsigned Application::DialogProcedure(unsigned hwnd, unsigned message, unsigned 
         bool HasProcedure() { return procedure!=0; }
         bool Alive() { return User::IsWindow(hwnd); }
         unsigned Call() {
+            if (app.xp_compatibility && procedure == XpAbout::Procedure) {
+                const unsigned id = wp & 0xffff;
+                if (message == 0x111 && (id == 1 || id == 2)) {
+                    app.EndDialog(hwnd, id);
+                    return 1;
+                }
+                return message == 0x110;
+            }
             unsigned arguments[]={hwnd,message,wp,lp};
             if(pushed&&!resumed)app.GiveTail(TailRecord);
             const unsigned answer=

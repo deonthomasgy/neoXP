@@ -50,31 +50,31 @@ bool Service::SyncHardware(){
    U written=0;changed=!files.Seek(h,0,0,position)&&!position&&!files.Write(h,bytes,count,written)&&written==count&&!files.Truncate(h);}}
  files.Close(h);if(changed)Invalidate();return changed;
 }
-bool Service::SyncOemInfo(){
- static const char path[]="C:\\WINDOWS\\SYSTEM\\OEMINFO.INI";
- const U wanted=sizeof Neo98Hardware::OemInfo-1;
+static bool SyncOemFile(Files::Session &files,const char *path,const void *data,U wanted){
+ static unsigned char before[Neo98OemLogo::Bytes];
+ if(!wanted||wanted>sizeof before)return false;
  U h=0,status=0,length=0,done=0,position=0;
  if(files.Open(path,3,3,4,0,h,status))return false;
- unsigned char before[sizeof Neo98Hardware::OemInfo]{};
  const bool same=!files.Size(h,length)&&length==wanted&&!files.Read(h,before,wanted,done)&&done==wanted&&
-                 !memcmp(before,Neo98Hardware::OemInfo,wanted);
+                 !memcmp(before,data,wanted);
  bool changed=false;
  if(!same){U written=0;changed=!files.Seek(h,0,0,position)&&!position&&
-   !files.Write(h,Neo98Hardware::OemInfo,wanted,written)&&written==wanted&&!files.Truncate(h);}
- files.Close(h);if(changed)Invalidate(path,0,files);return changed;
-}
-bool Service::SyncOemLogo(){
- static const char path[]="C:\\WINDOWS\\SYSTEM\\OEMLOGO.BMP";
- static unsigned char logo[Neo98OemLogo::Bytes],before[Neo98OemLogo::Bytes];
- Neo98OemLogo::Draw(logo);
- U h=0,status=0,length=0,done=0,position=0;
- if(files.Open(path,3,3,4,0,h,status))return false;
- const bool same=!files.Size(h,length)&&length==Neo98OemLogo::Bytes&&!files.Read(h,before,length,done)&&done==length&&
-                 !memcmp(before,logo,length);
- bool changed=false;
- if(!same){U written=0;changed=!files.Seek(h,0,0,position)&&!position&&
-   !files.Write(h,logo,Neo98OemLogo::Bytes,written)&&written==Neo98OemLogo::Bytes&&!files.Truncate(h);}
+   !files.Write(h,data,wanted,written)&&written==wanted&&!files.Truncate(h);}
  files.Close(h);return changed;
+}
+bool Service::SyncOemInfo(const char *info){
+ static const char path[]="C:\\WINDOWS\\SYSTEM\\OEMINFO.INI";
+ if(!info)info=Neo98Hardware::OemInfo;
+ if(!SyncOemFile(files,path,info,(U)strlen(info)))return false;
+ Invalidate(path,0,files);
+ return true;
+}
+bool Service::SyncOemLogo(const unsigned char *bitmap,U size){
+ static const char path[]="C:\\WINDOWS\\SYSTEM\\OEMLOGO.BMP";
+ if(bitmap)return size==Neo98OemLogo::Bytes&&SyncOemFile(files,path,bitmap,size);
+ static unsigned char logo[Neo98OemLogo::Bytes];
+ Neo98OemLogo::Draw(logo);
+ return SyncOemFile(files,path,logo,Neo98OemLogo::Bytes);
 }
 bool Service::Load(Record&r,bool write,U now){
  // KRNL386: RW first, readonly fallback for reads; private missing

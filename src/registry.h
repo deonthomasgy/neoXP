@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // New native registry service. RAM storage seeded from the installed Win98 hives.
 #pragma once
+namespace XpNt { struct Profile; }
 namespace Registry
 {
 using U = unsigned;
@@ -57,6 +58,8 @@ struct Hives
 {
     const unsigned char *system = nullptr, *user = nullptr, *netamd = nullptr, *netcli = nullptr;
     U system_size = 0, user_size = 0, netamd_size = 0, netcli_size = 0;
+    bool xp_profile = false; // set defaults before journal replay
+    const XpNt::Profile *nt = nullptr;
 };
 void StartFrom(const Hives *);
 struct Start

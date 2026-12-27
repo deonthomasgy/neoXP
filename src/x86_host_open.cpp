@@ -6,6 +6,8 @@
 // first session process launches it on its own thread at the next message
 // request.
 #include "x86_app.h"
+#include "x86_xp_compat.h"
+#include "xp_runtime.h"
 #include "user.h"
 #include <stdio.h>
 #include <string.h>
@@ -108,7 +110,8 @@ bool Application::HasDosSettingsRequests() const
 }
 void Application::ServeOpenRequests(bool recorded)
 {
-    if (parent_process || (open_requests.empty() && settings_requests.empty()) || state == Failed || state == Exited)
+    if ((parent_process && !XpRuntime::standalone) || (open_requests.empty() && settings_requests.empty()) ||
+        state == Failed || state == Exited)
         return;
     if (!recorded)
         for (unsigned i = 0; i < threads[current_thread].host_frame_count; ++i)
@@ -144,7 +147,18 @@ void Application::ServeOpenRequests(bool recorded)
         const auto slash = folder.rfind('\\');
         if (slash != std::string::npos)
             folder.resize(slash < 3 ? 3 : slash);
-        const std::string line = std::string(ReadString(windows)) + "\\COMMAND\\START.EXE \"" + path + "\"";
+        // START checks the old path before reaching CreateProcess. Send
+        // system helpers through the same resolver as shell commands, even
+        // if a profile no longer contains the legacy files.
+        const bool helper = xp_compatibility && (XpCompat::InstalledHelper(path.c_str()) ||
+                                                 XpCompat::SystemLauncher(path.c_str()));
+        if (helper) folder = ReadString(windows);
+        // Standalone profiles have no COMMAND\START.EXE. A second Finder
+        // launcher hands its guest image to the process holding the drive.
+        const bool image = XpRuntime::standalone && path.size()>4 && !strcasecmp(path.c_str()+path.size()-4,".exe");
+        if (image) folder = "C:\\My Documents";
+        const std::string line = helper || image ? "\"" + path + "\"" :
+            std::string(ReadString(windows)) + "\\COMMAND\\START.EXE \"" + path + "\"";
         Free(windows);
         const unsigned command = String(line.c_str()), directory = String(folder.c_str()), startup = Allocate(0x44),
                        process = Allocate(16);

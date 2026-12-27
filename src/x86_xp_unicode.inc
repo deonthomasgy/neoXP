@@ -1,24 +1,31 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Limited Unicode entry points for XP System32 programs running above the
+// Limited Unicode entry points for XP programs running above the
 // 9x USER implementation. The existing handlers own all guest windows.
 // Text in these dialogs is limited to the installed ANSI code page.
 #include <string>
+#include "x86_xp_compat.h"
+#include "xp_nt_version.h"
+#include "xp_runtime.h"
+#include "win98_win16_controls.h"
 namespace X86
 {
 bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &result)
 {
-    constexpr char directory[] = "C:\\WINDOWS\\SYSTEM32\\";
-    if (strncasecmp(modules[0].path, directory, sizeof directory - 1))
+    // The compatibility launcher also hosts the installed XP control panel.
+    // Unrelated applets loaded by that launcher retain their own API paths.
+    if (!XpRuntime::standalone && !XpCompat::Program(modules[0].path) &&
+        (strcasecmp(modules[0].path, "C:\\WINDOWS\\RUNDLL32.EXE") ||
+         FindModule("C:\\WINDOWS\\system32\\sysdm.cpl") == ModuleCapacity))
         return false;
 
     unsigned a[16];
     memcpy(a, args, sizeof a);
     struct Scratch {
         Application &app;
-        unsigned addresses[6] = {}, used = 0;
+        unsigned addresses[12] = {}, used = 0;
         ~Scratch() { while (used) app.Free(addresses[--used]); }
         unsigned Make(unsigned size) {
-            if (used == 6) return 0;
+            if (used == sizeof addresses / sizeof addresses[0]) return 0;
             const auto ptr = app.Allocate(size);
             if (ptr) addresses[used++] = ptr;
             return ptr;
@@ -26,19 +33,33 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
     } scratch{*this};
     // An integer resource ID needs no conversion. Bound each string before
     // allocating space in the guest, including for explicit DrawText counts.
-    auto narrow = [&](unsigned &p, bool resource = false, unsigned length = ~0u) {
+    auto narrow = [&](unsigned &p, bool resource = false, unsigned length = ~0u, bool exact = false) {
         if (!p || (resource && p <= 65535)) return true;
-        if (length != ~0u && length > 32767) return false;
+        if (length != ~0u && length > 65535) return false;
         std::string text;
         for (unsigned i = 0; i != length; ++i) {
             unsigned short ch = 0;
-            if (i > 32767 || p > ~0u - 2 * i - 1 || !Read(p + 2 * i, &ch, 2)) return false;
+            if (i > 65535 || p > ~0u - 2 * i - 1 || !Read(p + 2 * i, &ch, 2)) return false;
             if (!ch && length == ~0u) break;
-            text.push_back(char(AnsiNarrow(ch)));
+            const unsigned byte = AnsiNarrow(ch);
+            if (exact && AnsiWide(byte) != ch) return false;
+            text.push_back(char(byte));
         }
         const unsigned bytes = unsigned(text.size()) + 1;
         p = scratch.Make(bytes);
         return p && Store(p, text.c_str(), bytes);
+    };
+    auto widen = [&](unsigned dest, unsigned source, unsigned capacity) {
+        if (!dest || !source || !capacity || capacity > 131072 || dest > ~0u - 2 * capacity ||
+            source > ~0u - capacity) return false;
+        for (unsigned i = 0; i < capacity; ++i) {
+            unsigned char ch = 0;
+            if (i + 1 < capacity && !Read(source + i, &ch, 1)) return false;
+            const unsigned short w = AnsiWide(ch);
+            if (!Store(dest + 2 * i, &w, 2)) return false;
+            if (!ch) break;
+        }
+        return true;
     };
     auto textOut = [&](const char *api, unsigned slot, unsigned sizeSlot) {
         const unsigned dest = a[slot], size = a[sizeSlot];
@@ -46,23 +67,50 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         a[slot] = scratch.Make(size);
         if (!a[slot]) return false;
         result = Api(api, a);
-        if (result >= size) return false;
-        for (unsigned i = 0; i <= result; ++i) {
-            unsigned char ch = 0;
-            if (i < result && !Read(a[slot] + i, &ch, 1)) return false;
-            const unsigned short w = AnsiWide(ch);
-            if (!Store(dest + 2 * i, &w, 2)) return false;
+        return result < size && widen(dest, a[slot], result + 1);
+    };
+    // LOGFONT has the same 28-byte prefix in each layout. Its fixed
+    // lfFaceName array has room for 32 characters, including the NUL.
+    auto widenFont = [&](unsigned dest, unsigned source, unsigned size = 92) {
+        unsigned char font[60], wide[92] = {};
+        if (!Read(source, font, sizeof font) || size > sizeof wide) return false;
+        memcpy(wide, font, 28);
+        for (unsigned i = 0; i < 31 && font[28 + i]; ++i) {
+            const unsigned short ch = AnsiWide(font[28 + i]);
+            memcpy(wide + 28 + 2 * i, &ch, 2);
         }
-        return true;
+        return Store(dest, wide, size);
     };
     const char *ansi = nullptr;
     switch (name.id)
     {
+#include "x86_xp_version.inc"
     API_CASE("CharNextW") {
         unsigned short ch = 0;
         if (!a[0] || !Read(a[0], &ch, 2)) return false;
         result = a[0] + (ch ? 2 : 0);
         return true;
+    }
+    API_CASE("CharUpperW")
+    API_CASE("CharLowerW") {
+        const char *api = API_IS(name, "CharUpperW") ? "CharUpperA" : "CharLowerA";
+        auto change = [&](unsigned ch) {
+            const unsigned byte = AnsiNarrow(ch);
+            return ch && AnsiWide(byte) == ch ? AnsiWide(Api(api, &byte) & 255) : ch;
+        };
+        // Win32 accepts either a single character or a pointer to a string.
+        if (a[0] <= 65535) {
+            result = change(a[0]);
+            return true;
+        }
+        for (unsigned i = 0; i <= 32767; ++i) {
+            unsigned short ch = 0;
+            if (a[0] > ~0u - 2 * i - 1 || !Read(a[0] + 2 * i, &ch, 2)) return false;
+            if (!ch) { result = a[0]; return true; }
+            ch = change(ch);
+            if (!Store(a[0] + 2 * i, &ch, 2)) return false;
+        }
+        return false;
     }
     API_CASE("lstrcpynW") {
         if (!a[0] || !a[1] || !a[2] || a[2] > 32768) return false;
@@ -84,6 +132,67 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         if (!narrow(a[3])) return false;
         ansi = "CreateEventA";
         break;
+    API_CASE("CreateFileMappingW")
+        if (!narrow(a[5], false, ~0u, true)) return false;
+        ansi = "CreateFileMappingA";
+        break;
+    API_CASE("FindFirstFileW")
+    API_CASE("FindNextFileW") {
+        const bool first = API_IS(name, "FindFirstFileW");
+        if (first && !narrow(a[0], false, ~0u, true)) {
+            result = ~0u;
+            last_error = 1113;
+            return true;
+        }
+        const unsigned dest = a[1];
+        a[1] = scratch.Make(320);
+        if (!dest || dest > ~0u - 592 || !a[1]) return false;
+        result = Api(first ? "FindFirstFileA" : "FindNextFileA", a);
+        if (first ? result == ~0u : result == 0) return true;
+        // WIN32_FIND_DATA starts with the same 44 bytes in both layouts.
+        unsigned fields[11];
+        return Read(a[1], fields, sizeof fields) && Store(dest, fields, sizeof fields) &&
+               widen(dest + 44, a[1] + 44, 260) && widen(dest + 564, a[1] + 304, 14);
+    }
+    API_CASE("CreateFileW")
+    API_CASE("GetFileAttributesW")
+    API_CASE("DeleteFileW")
+        // Notepad does not check the result of EM_SETHANDLE. If its document
+        // could not be represented, Save must never write the placeholder.
+        if (XpCompat::Notepad(modules[0].path) &&
+            (API_IS(name, "DeleteFileW") ||
+             (API_IS(name, "CreateFileW") && ((a[1] & 0x50000000) || a[4] != 3)))) {
+            for (const auto &entry : edit_handles) if (entry.hwnd && entry.blocked) {
+                last_error = 5; // ERROR_ACCESS_DENIED
+                result = API_IS(name, "DeleteFileW") ? 0 : ~0u;
+                return true;
+            }
+        }
+        // A lossy filename conversion could overwrite a different file.
+        if (!narrow(a[0], false, ~0u, true)) {
+            result = API_IS(name, "DeleteFileW") ? 0 : ~0u;
+            last_error = 1113; // ERROR_NO_UNICODE_TRANSLATION
+            return true;
+        }
+        ansi = API_IS(name, "CreateFileW") ? "CreateFileA" :
+               API_IS(name, "DeleteFileW") ? "DeleteFileA" : "GetFileAttributesA";
+        break;
+    API_CASE("CompareStringW")
+        if (a[1] & 0x10000000) { // NORM_STOP_ON_NULL, used in XP Notepad searches
+            for (unsigned slot : {2u, 4u}) {
+                if (!a[slot] || a[slot + 1] == ~0u) continue;
+                if (a[slot + 1] > 65535 || a[slot] > ~0u - 2 * a[slot + 1]) return false;
+                for (unsigned i = 0; i < a[slot + 1]; ++i) {
+                    unsigned short ch = 0;
+                    if (!Read(a[slot] + 2 * i, &ch, 2)) return false;
+                    if (!ch) { a[slot + 1] = i; break; }
+                }
+            }
+            a[1] &= ~0x10000000u;
+        }
+        if (!narrow(a[2], false, a[3]) || !narrow(a[4], false, a[5])) return false;
+        ansi = "CompareStringA";
+        break;
     API_CASE("GetProfileStringW")
         if (!a[0] || !a[1] || !narrow(a[0]) || !narrow(a[1]) || !narrow(a[2])) return false;
         return textOut("GetProfileStringA", 3, 4);
@@ -91,11 +200,26 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         if (!narrow(a[0]) || !narrow(a[1])) return false;
         ansi = "GetProfileIntA";
         break;
+    API_CASE("GetTimeFormatW")
+    API_CASE("GetDateFormatW") {
+        // The formatted count includes the terminator, even on a size query.
+        if (!narrow(a[3])) return false;
+        const unsigned dest = a[4], capacity = a[5];
+        if (capacity && dest) {
+            if (capacity > 65536 || !(a[4] = scratch.Make(capacity))) return false;
+        }
+        result = Api(API_IS(name, "GetDateFormatW") ? "GetDateFormatA" : "GetTimeFormatA", a);
+        return !capacity || !result || (result <= capacity && widen(dest, a[4], result));
+    }
     API_CASE("WriteProfileStringW")
         if (!narrow(a[0]) || !narrow(a[1]) || !narrow(a[2])) return false;
         ansi = "WriteProfileStringA";
         break;
     API_CASE("LoadStringW") return textOut("LoadStringA", 2, 3);
+    API_CASE("FormatMessageW")
+        // System error text with no caller-supplied string arguments.
+        if ((a[0] & ~255u) != 0x1200 && ((a[0] & ~255u) != 0x1000 || a[6])) return false;
+        return textOut("FormatMessageA", 4, 5);
     API_CASE("GetWindowTextW") return textOut("GetWindowTextA", 1, 2);
     API_CASE("GetDlgItemTextW") return textOut("GetDlgItemTextA", 2, 3);
     API_CASE("SetWindowTextW")
@@ -110,6 +234,55 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         if ((a[4] & 0x10000) || !narrow(a[1], false, a[2])) return false; // DT_MODIFYSTRING
         ansi = "DrawTextA";
         break;
+    API_CASE("CreateFontIndirectW") {
+        unsigned char font[60] = {};
+        unsigned short face[32];
+        if (!a[0] || a[0] > ~0u - 92 || !Read(a[0], font, 28) || !Read(a[0] + 28, face, sizeof face))
+            return false;
+        for (unsigned i = 0; i < 31 && face[i]; ++i) font[28 + i] = AnsiNarrow(face[i]);
+        a[0] = scratch.Make(sizeof font);
+        if (!a[0] || !Store(a[0], font, sizeof font)) return false;
+        ansi = "CreateFontIndirectA";
+        break;
+    }
+    API_CASE("GetObjectW") {
+        if (Api("GetObjectType", a) != 6) { // Only OBJ_FONT changes layout.
+            ansi = "GetObjectA";
+            break;
+        }
+        if (!a[2]) { result = 92; return true; }
+        const unsigned dest = a[2], capacity = a[1];
+        a[1] = 60;
+        a[2] = scratch.Make(60);
+        if (!a[2]) return false;
+        result = Api("GetObjectA", a);
+        if (!result) return true;
+        result = capacity < 92 ? capacity : 92;
+        return widenFont(dest, a[2], result);
+    }
+    API_CASE("GetTextFaceW")
+        if (a[2]) return textOut("GetTextFaceA", 2, 1);
+        a[1] = 32;
+        a[2] = scratch.Make(32);
+        if (!a[2]) return false;
+        result = Api("GetTextFaceA", a);
+        if (result) ++result;
+        return true;
+    API_CASE("GetTextMetricsW") {
+        const unsigned dest = a[1];
+        unsigned char metrics[56], wide[60] = {};
+        if (!dest || !(a[1] = scratch.Make(sizeof metrics))) return false;
+        result = Api("GetTextMetricsA", a);
+        if (!result) return true;
+        if (!Read(a[1], metrics, sizeof metrics)) return false;
+        memcpy(wide, metrics, 44);
+        for (unsigned i = 0; i < 4; ++i) {
+            const unsigned short ch = AnsiWide(metrics[44 + i]);
+            memcpy(wide + 44 + 2 * i, &ch, 2);
+        }
+        memcpy(wide + 52, metrics + 48, 5);
+        return Store(dest, wide, sizeof wide);
+    }
     API_CASE("RegisterClassExW")
     API_CASE("RegisterClassW") {
         const bool extended = API_IS(name, "RegisterClassExW");
@@ -117,6 +290,9 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         const unsigned size = extended ? 48 : 40;
         const unsigned menu = extended ? 9 : 8;
         if (!Read(a[0], wc, size) || !narrow(wc[menu], true) || !narrow(wc[menu + 1], true)) return false;
+        // CS_DROPSHADOW is an XP visual effect. The 9x class provider
+        // stores a 16-bit style and rejects the whole class otherwise.
+        wc[extended ? 1 : 0] &= ~0x20000u;
         a[0] = scratch.Make(size);
         if (!a[0] || !Store(a[0], wc, size)) return false;
         ansi = extended ? "RegisterClassExA" : "RegisterClassA";
@@ -127,6 +303,7 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
         ansi = "CreateWindowExA";
         break;
     API_CASE("LoadIconW") ansi = "LoadIconA"; break;
+    API_CASE("LoadImageW") ansi = "LoadImageA"; break;
     API_CASE("LoadCursorW") ansi = "LoadCursorA"; break;
     API_CASE("LoadMenuW") ansi = "LoadMenuA"; break;
     API_CASE("LoadAcceleratorsW") ansi = "LoadAcceleratorsA"; break;
@@ -137,21 +314,90 @@ bool Application::XpUnicodeApi(ApiName name, const unsigned *args, unsigned &res
     API_CASE("CallWindowProcW") ansi = "CallWindowProcA"; break;
     API_CASE("DefWindowProcW") ansi = "DefWindowProcA"; break;
     API_CASE("SendMessageW")
-        if (a[1] == 0xc && !narrow(a[3])) return false; // WM_SETTEXT
+        if ((a[1] == 0xc || a[1] == 0xc2) && !narrow(a[3])) return false; // WM_SETTEXT, EM_REPLACESEL
         if (a[1] == 0xd) return textOut("SendMessageA", 3, 2); // WM_GETTEXT
+        // Include LB_INSERTSTRING from XP's Hardware Profiles. An owner-drawn
+        // control without LBS_HASSTRINGS receives the original item DWORD.
+        if (a[1] >= 0x180 && a[1] <= 0x1ad && User::CommonControl(a[0]) == 4 &&
+            Win98Win16Controls::ListBuffer(a[1], User::Style(a[0])) == Win98Win16Controls::StringIn &&
+            !narrow(a[3])) return false;
+        if ((a[1] == 0xbc || a[1] == 0xbd) && User::IsEdit(a[0])) {
+            // A Unicode multiline edit exposes a UTF-16 HLOCAL to its owner.
+            // The host keeps ANSI text internally and expands CRLF on read.
+            EditHandle *record = nullptr;
+            for (auto &entry : edit_handles) {
+                if (entry.hwnd == a[0]) { record = &entry; break; }
+                if (!record && !entry.hwnd) record = &entry;
+            }
+            if (!record) return false;
+            if (a[1] == 0xbc) { // EM_SETHANDLE
+                unsigned source = Api("LocalLock", a + 2);
+                bool converted = false;
+                if (source) {
+                    converted = narrow(source, false, ~0u, true);
+                    Api("LocalUnlock", a + 2);
+                }
+                unsigned set[] = {a[0], 0x0c, 0, source};
+                result = converted ? Api("SendMessageA", set) : 0;
+                if (!result && !XpCompat::Notepad(modules[0].path)) return false;
+                if (!result || record->blocked) {
+                    const unsigned readOnly[] = {a[0], 0xcf, !result, 0}; // EM_SETREADONLY
+                    Api("SendMessageA", readOnly);
+                }
+                *record = {a[0], a[2], !result};
+                if (!result) {
+                    // Preserve the original HLOCAL. File > New and File > Open
+                    // both supply a fresh buffer and restore editing.
+                    constexpr char notice[] =
+                        "neoXP cannot display this file in Notepad.\r\n"
+                        "It exceeds 65,535 characters or uses unsupported characters.\r\n"
+                        "Your file is unchanged. Use File > New or File > Open to continue.";
+                    set[3] = scratch.Make(sizeof notice);
+                    if (set[3] && Store(set[3], notice, sizeof notice)) Api("SendMessageA", set);
+                }
+                return true;
+            }
+            if (record->blocked) { result = record->memory; return true; }
+            const unsigned length[] = {a[0], 0x0e, 0, 0}; // WM_GETTEXTLENGTH
+            const unsigned count = Api("SendMessageA", length) + 1;
+            // Expanding lone line feeds can double the in-memory count.
+            if (!count || count > 131072) return false;
+            const unsigned text = scratch.Make(count);
+            if (!text) return false;
+            const unsigned get[] = {a[0], 0x0d, count, text};
+            if (Api("SendMessageA", get) + 1 != count) return false;
+            unsigned handle = record->memory;
+            const unsigned capacity = handle ? Api("LocalSize", &handle) : 0;
+            if (capacity < 2 * count) {
+                const unsigned alloc[] = {2, 2 * count}, grow[] = {handle, 2 * count, 2};
+                handle = capacity ? Api("LocalReAlloc", grow) : Api("LocalAlloc", alloc);
+                if (!handle) return false;
+            }
+            *record = {a[0], handle};
+            const unsigned output = Api("LocalLock", &handle);
+            if (!output) return false;
+            const bool converted = widen(output, text, count);
+            Api("LocalUnlock", &handle);
+            result = converted ? handle : 0;
+            return true;
+        }
         ansi = "SendMessageA";
         break;
     API_CASE("SetWindowLongW") ansi = "SetWindowLongA"; break;
     API_CASE("GetWindowLongW") ansi = "GetWindowLongA"; break;
+    API_CASE("RegisterWindowMessageW")
+        if (!narrow(a[0])) return false;
+        ansi = "RegisterWindowMessageA";
+        break;
+    API_CASE("PostMessageW") ansi = "PostMessageA"; break;
     API_CASE("GetMessageW") ansi = "GetMessageA"; break;
     API_CASE("PeekMessageW") ansi = "PeekMessageA"; break;
     API_CASE("DispatchMessageW") ansi = "DispatchMessageA"; break;
     API_CASE("TranslateAcceleratorW") ansi = "TranslateAcceleratorA"; break;
     API_CASE("IsDialogMessageW") ansi = "IsDialogMessageA"; break;
-    API_CASE("SystemParametersInfoW")
-        if (a[0] != 0x30) return false; // SPI_GETWORKAREA returns a RECT
-        ansi = "SystemParametersInfoA";
-        break;
+#include "x86_xp_shell_unicode.inc"
+#include "x86_xp_registry.inc"
+#include "x86_xp_dialog.inc"
     default: return false;
     }
     if ((!strncmp(ansi, "Load", 4) || API_IS(name, "DialogBoxParamW") ||

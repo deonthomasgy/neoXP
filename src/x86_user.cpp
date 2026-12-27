@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "user_settings.h"
+#include "xp_luna.h"
 #include "win98_parameters.h"
 #include "win98_parameters_write.h"
 #include "win98_broadcast.h"
@@ -153,6 +154,21 @@ void Application::LoadUserStartSettings()
     }
     LoadWindowMetrics();
     LoadControlPanelSettings();
+    // The compatibility hive contains the old shell's palette. The
+    // installed visual style supplies system colours for unthemed apps too.
+    if (XpLuna::enabled) {
+        static constexpr unsigned colors[] = {
+            0xd4d0c8,0x004e98,0x0054e3,0x7a96df,0xffffff,
+            0xffffff,0x000000,0x000000,0x000000,0xffffff,
+            0xd4d0c8,0xd4d0c8,0x808080,0x316ac5,0xffffff,
+            0xece9d8,0xaca899,0xaca899,0x000000,0xd8e4f8,
+            0xffffff,0x716f64,0xf1efe2,0x000000,0xffffe1,
+            0xb5b5b5,0x000080,0x3d95ff,0x9db9eb
+        };
+        static_assert(sizeof colors / sizeof *colors == Win98Frame::ColorCount);
+        for (unsigned i=0; i<Win98Frame::ColorCount; ++i)
+            Win98Frame::SetSystemColor(i, colors[i]);
+    }
     LoadSoundMapperSettings();
     key = Registry::Missing;
     value = nullptr;
@@ -220,7 +236,13 @@ void Application::LoadWindowMetrics()
     auto font = [&](unsigned handle, const char *name, int points, unsigned weight) {
         unsigned char logfont[50] = {};
         const Registry::Value *value = nullptr;
-        if (hive && !registry.Query(key, name, value) && value && value->data)
+        if (XpLuna::enabled) {
+            const bool caption = handle == 0x502;
+            const char *face = caption ? "Trebuchet MS" : "Tahoma";
+            memcpy(logfont+18, face, strlen(face)+1);
+            points = caption ? 10 : 8;
+            weight = caption || handle == 0x503 ? 700 : 400;
+        } else if (hive && !registry.Query(key, name, value) && value && value->data)
             memcpy(logfont, value->data, value->size < sizeof logfont ? value->size : sizeof logfont);
         logfont[49] = 0;
         if (!logfont[18])
@@ -258,6 +280,14 @@ void Application::LoadWindowMetrics()
     sizes.small_caption_height = unsigned(size("SmCaptionHeight", 13, true));
     sizes.menu_width = unsigned(size("MenuWidth", 18, true));
     sizes.menu_height = unsigned(size("MenuHeight", 18, true));
+    if (XpLuna::enabled) {
+        sizes.border_width = 1;
+        sizes.scroll_width = sizes.scroll_height = 17;
+        sizes.caption_width = 23;
+        sizes.caption_height = 25;
+        sizes.small_caption_width = sizes.small_caption_height = 17;
+        sizes.menu_width = sizes.menu_height = 19;
+    }
     User::ApplyNonClientMetrics(sizes);
     // USER, the minimized windows: MinWidth (154 pixels without it),
     // MinHorzGap, MinVertGap and MinArrange, where SPI_SETMINIMIZEDMETRICS

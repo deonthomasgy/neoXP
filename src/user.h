@@ -271,6 +271,7 @@ void SetCaretBracket(void*,CaretBracket);
 // The caption's system-menu icon: USER asks its caller to raster one icon.
 using FrameIcon = bool (*)(void *, Gdi::HDC, int x, int y, unsigned icon, int width, int height);
 void SetFrameIcon(void *, FrameIcon);
+bool DrawTaskIcon(HWND, Gdi::HDC, int x, int y);
 // The size an icon handle of the window's process names in its header, as
 // BUTTON reads it from CURSORICONINFO for BS_ICON.
 using IconSizeQuery = bool (*)(void *, unsigned icon, int &width, int &height);

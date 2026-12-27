@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Exercise the REGF reader with a small synthetic hive, no Windows files.
+#include "host_xp_registry.h"
+#include <cassert>
+#include <initializer_list>
+#include <string>
+
+namespace {
+using namespace HostXpRegistry;
+using List = std::initializer_list<unsigned>;
+
+struct Fixture {
+    Bytes file = Bytes(0x5000);
+    unsigned next = 32;
+
+    Fixture() {
+        memcpy(file.data(),"regf",4);
+        memcpy(file.data()+4096,"hbin",4);
+        put(40,0x4000);
+        put(4096+8,0x4000);
+    }
+    void put(unsigned pos, unsigned value, unsigned n = 4) {
+        for (unsigned i=0; i<n; ++i) file.at(pos+i) = value >> (8*i);
+    }
+    static unsigned body(unsigned index) { return 4096+index+4; }
+    unsigned cell(unsigned bytes) {
+        const unsigned index = next, length = (bytes+4+7)&~7u;
+        next += length;
+        assert(next <= 0x4000);
+        put(index+4096,0u-length);
+        return index;
+    }
+    void text(unsigned pos, const std::string &name, unsigned width) {
+        for (unsigned char c : name) {
+            put(pos,c,width);
+            pos += width;
+        }
+    }
+    unsigned value(const std::string &name, unsigned type, unsigned length, unsigned data, bool wide = false) {
+        const unsigned width = wide ? 2 : 1;
+        const unsigned item = cell(20 + width*name.size()), at = body(item);
+        memcpy(file.data()+at,"vk",2);
+        put(at+2,width*name.size(),2);
+        put(at+4,length);
+        put(at+8,data);
+        put(at+12,type);
+        put(at+16,wide ? 0 : 1,2);
+        text(at+20,name,width);
+        return item;
+    }
+    unsigned number(const char *name, unsigned n) { return value(name,4,0x80000004,n); }
+    unsigned string(const char *name, std::string s, unsigned type = 1) {
+        s += '\0';
+        const unsigned item = cell(2*s.size());
+        text(body(item),s,2);
+        return value(name,type,2*s.size(),item,true);
+    }
+    unsigned list(List children, const char *tag) {
+        const unsigned stride = tag[1]=='h' || tag[1]=='f' ? 8 : 4;
+        const unsigned item = cell(4+stride*children.size()), at = body(item);
+        memcpy(file.data()+at,tag,2);
+        put(at+2,children.size(),2);
+        unsigned pos = at+4;
+        for (auto child : children) {
+            put(pos,child);
+            pos += stride;
+        }
+        return item;
+    }
+    unsigned key(const std::string &name, List children = {}, List values = {}, const char *tag = "li", bool wide = false) {
+        const unsigned width = wide ? 2 : 1;
+        const unsigned item = cell(76+width*name.size()), at = body(item);
+        memcpy(file.data()+at,"nk",2);
+        put(at+2,wide ? 0 : 32,2);
+        if (children.size()) {
+            put(at+20,children.size());
+            put(at+28,tag[0]=='r' ? list({list(children,"lh")},"ri") : list(children,tag));
+        }
+        if (values.size()) {
+            const unsigned refs = cell(4*values.size());
+            put(at+36,values.size());
+            put(at+40,refs);
+            unsigned ptr = body(refs);
+            for (auto v : values) {
+                put(ptr,v);
+                ptr += 4;
+            }
+        }
+        put(at+72,width*name.size(),2);
+        text(at+76,name,width);
+        return item;
+    }
+    void root(unsigned index) { put(36,index); }
+};
+
+const char *field(const XpNt::Profile &profile, const char *path, const char *name) {
+    for (unsigned i=0; i<profile.count; ++i) {
+        const auto &e = profile.values[i];
+        if (!strcmp(e.path,path) && !strcmp(name,e.name)) return e.text;
+    }
+    return nullptr;
+}
+
+void software() {
+    Fixture f;
+    const unsigned version = f.string("CurrentVersion","5.1");
+    auto cv = f.key("CurrentVersion",{},{
+        version, f.string("CurrentBuildNumber","2600"), f.string("CSDVersion","Service Pack 3"),
+        f.string("ProductName","Windows XP Home Edition"),f.string("Ignored","not imported")});
+    auto nt = f.key("windows nt",{cv},{},"lf",true);
+    auto cmd = f.key("{2559A1F3-21D7-11D4-BDAF-00C04F60B9F0}",{},{f.string("","Run...")});
+    auto classes = f.key("Classes",{f.key("CLSID",{cmd})});
+    f.root(f.key("ROOT",{f.key("microsoft",{nt},{},"lh"),classes},{},"ri"));
+    XpNt::Profile p{};
+    assert(Software(f.file,p) && p.count == 5);
+    assert(p.version.major == 5 && p.version.minor == 1 && p.version.build == 2600);
+    assert(p.version.sp_major == 3 && (p.version.suite&0x200));
+    assert(!field(p,XpNt::Profile::current,"Ignored"));
+    const auto run = field(p,"Software\\Classes\\CLSID\\{2559A1F3-21D7-11D4-BDAF-00C04F60B9F0}","");
+    assert(run && !strcmp(run,"Run..."));
+    const unsigned data = View{f.file.data(),unsigned(f.file.size())}.dword(Fixture::body(version)+8);
+    f.put(Fixture::body(data),'6',2);
+    XpNt::Profile other{};
+    assert(!Software(f.file,other));
+}
+
+void systemHive() {
+    Fixture f;
+    const auto type = f.number("Type",32), start = f.number("Start",2);
+    auto svc = f.key("Themes",{},{
+        type,start,f.string("DisplayName","Theme service"),f.string("ImagePath","%SystemRoot%\\test.exe",2),
+        f.string("DependOnService",std::string("RpcSs\0Tcpip\0",12),7),
+        f.string("DependOnGroup",std::string("Network\0",8),7),f.string("Description","Test service"),
+        f.string("ObjectName","LocalSystem"), f.number("Tag",77)},"li",true);
+    auto services = f.key("Services",{
+        svc,f.key("THEMES",{},{type,start}),f.key("Malformed",{},{start,f.number("Type",3)}),
+        f.key("NoStart",{},{type}),f.key("BadStart",{},{type,f.number("Start",5)}),
+        f.key("Invalid/Name",{},{type,start}),
+        f.key("BadSize",{},{type,f.value("Start",4,0x80000006,2)}),
+        f.key("Driver",{},{f.number("Type",1),f.number("Start",0)})},{},"lh");
+    const unsigned pristine = f.number("Pristine",1);
+    auto profiles = f.key("Hardware Profiles",{f.key("0000",{},{pristine}),
+                          f.key("0001",{},{f.string("FriendlyName","Workstation"),f.number("DockState",7)})});
+    auto config = f.key("IDConfigDB",{profiles},{f.number("CurrentConfig",1)});
+    auto name = f.key("ComputerName",{f.key("ComputerName",{},{f.string("ComputerName","TEST-PC")})});
+    auto ctl = f.key("Control",{config,name,f.key("Windows",{},{f.number("CSDVersion",0x0302)})});
+    auto active = f.key("ControlSet002",{ctl,services});
+    auto select = f.key("Select",{},{f.number("Current",2)});
+    f.root(f.key("ROOT",{select,f.key("ControlSet001"),active},{},"lf"));
+    XpNt::Profile p{};
+    System(f.file,p);
+    assert(XpNt::service_count == 2);
+    const auto &s = XpNt::services[0];
+    assert(!strcmp(s.name,"Themes") && !strcmp(s.display,"Theme service") && s.type == 32 && s.start == 2);
+    assert(!strcmp(s.path,"%SystemRoot%\\test.exe") && !strcmp(s.description,"Test service"));
+    assert(!strcmp(s.account,"LocalSystem") && s.tag == 77 && s.error == 1);
+    constexpr char expected[] = "RpcSs\0Tcpip\0+Network\0";
+    assert(!memcmp(s.dependencies,expected,sizeof expected));
+    assert(XpNt::services[1].type == 1 && XpNt::services[1].start == 0);
+    assert(!strcmp(XpNt::computer_name,"TEST-PC") && p.version.sp_major == 3 && p.version.sp_minor == 2);
+    constexpr char path[] = "System\\CurrentControlSet\\Control\\IDConfigDB\\Hardware Profiles\\0001";
+    const auto friendly = field(p,path,"FriendlyName");
+    assert(friendly && !strcmp(friendly,"Workstation"));
+    f.put(Fixture::body(pristine)+8,0);
+    XpNt::Profile noTemplate{};
+    System(f.file,noTemplate);
+    assert(!field(noTemplate,path,"FriendlyName"));
+    System({},noTemplate);
+    assert(!XpNt::service_count && !XpNt::computer_name[0]);
+}
+
+void invalidData() {
+    Fixture f;
+    const unsigned root = f.key("root");
+    f.root(root);
+    auto cycle = f.list({0},"ri");
+    f.put(Fixture::body(cycle)+4,cycle);
+    f.put(Fixture::body(root)+20,1);
+    f.put(Fixture::body(root)+28,cycle);
+    const Hive cyclic(f.file);
+    assert(cyclic.root.n && !cyclic.child(cyclic.root,"child").n);
+    f.put(Fixture::body(cycle)+2,65535,2);
+    XpNt::Profile p{};
+    assert(!Software(f.file,p));
+    f.put(4096+root,80); // free cell
+    assert(!Hive(f.file).root.n);
+    f.put(4096+root,0x80000000);
+    assert(!Hive(f.file).root.n);
+    f.root(0xfffffff8);
+    assert(!Hive(f.file).root.n);
+    f.file.resize(4097);
+    assert(!Hive(f.file).root.n);
+}
+}
+int main() {
+    software();
+    systemHive();
+    invalidData();
+    puts("PASS XP registry reader, active control set, hardware profiles and service catalog");
+}

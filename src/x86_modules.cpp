@@ -9,6 +9,8 @@
 #include "win98_ne_image.h"
 #include "win98_win16_module.h"
 #include "x86_app.h"
+#include "xp_runtime.h"
+#include "x86_xp_compat.h"
 #include "arm64_cpu.h"
 #include <stdio.h>
 #include <string.h>
@@ -73,7 +75,14 @@ struct Application::LibraryExEnvironment {
  // the datafile branch maps the file and never initializes it.
  unsigned Datafile(unsigned p){const char*name=app.ReadString(p);if(app.state==Failed)return 0;return app.LoadDatafileModule(name);}
  unsigned Normal(unsigned p){
-  const unsigned index=app.LoadModule(app.ReadString(p));
+  const char *name=app.ReadString(p);
+  // XP SYSDM loads SP2 strings and dialogs from a resource-only image
+  // with no executable entry point or relocations. Map its data directly.
+  if(app.xp_compatibility&&name&&Same(name,"xpsp2res.dll")&&
+     XpCompat::Launcher(app.modules[0].path)&&
+     app.FindModule("C:\\WINDOWS\\system32\\sysdm.cpl")!=Missing)
+   return app.LoadDatafileModule("C:\\WINDOWS\\system32\\xpsp2res.dll");
+  const unsigned index=app.LoadModule(name);
   // Windows 98 clears the task search string before DllMain executes.
   if(index!=Missing)Win98LibraryEx::BeforeInitialize(*this,state);
   unsigned result=0;
@@ -120,18 +129,28 @@ unsigned Application::SearchModuleFile(const char *name, char (&path)[260], char
     directory[end] = 0;
     const char *locations[16] = {};
     unsigned count = 0;
-    if (KnownModule(Leaf(name)))
+    const bool known = KnownModule(Leaf(name));
+    if (xp_compatibility && !Arm64Process() && XpCompat::PreferInstalledLibrary(modules[0].path,name))
+        locations[count++] = "C:\\WINDOWS\\system32";
+    if (known)
         locations[count++] = "C:\\WINDOWS\\SYSTEM";
     else
     {
-        locations[count++] = directory;
-        locations[count++] = files.current;
+        // The XP launchers live beside many NT system DLLs. Their bare
+        // imports use the runtime providers, as does Explorer when CONTROL
+        // starts it with SYSTEM32 as the inherited working directory.
+        const bool shell = xp_compatibility && (XpCompat::SystemLauncher(modules[0].path) ||
+                                               Same(modules[0].path,"C:\\WINDOWS\\explorer.exe"));
+        if (!shell || !Same(directory,"C:\\WINDOWS\\system32"))
+            locations[count++] = directory;
+        if (!shell || !Same(files.current,"C:\\WINDOWS\\system32"))
+            locations[count++] = files.current;
         locations[count++] = "C:\\WINDOWS\\SYSTEM";
         locations[count++] = "C:\\WINDOWS";
     }
     // PATH last, as Win98 does. The value is the process environment's.
     char list[1024] = {};
-    if (count > 1)
+    if (!known)
     {
         const unsigned value = FindProcessEnvironment("PATH");
         const char *text = value ? ReadString(value) : nullptr;
@@ -321,6 +340,12 @@ const Application::Arm64SystemModule *Application::FindArm64SystemModule(const c
 }
 unsigned Application::LoadModule(const char *input, unsigned parent)
 {
+    // SYSDM requests its Computer Name extension by leaf. Keep the XP
+    // system32 directory out of the general 9x library search order.
+    if (xp_compatibility && input && Same(input, "netid.dll") &&
+        XpCompat::Launcher(modules[0].path) &&
+        FindModule("C:\\WINDOWS\\system32\\sysdm.cpl") != Missing)
+        input = "C:\\WINDOWS\\system32\\netid.dll";
     char name[260];
     if (!input || !Name(input, name))
     {
@@ -653,6 +678,51 @@ bool Application::Resolve(void *context, const char *dll, const char *name, unsi
     const unsigned binding = app.binding_module;
     const char *importer = binding < ModuleCapacity && app.modules[binding].kind ? app.modules[binding].path
                                                                      : app.modules[0].path;
+    if (xp_compatibility && !binding && !app.Arm64Process() && XpCompat::Notepad(importer) && name &&
+        ((Same(dll,"SHELL32.DLL") && !strcmp(name,"ShellAboutW")) ||
+         (Same(dll,"USER32.DLL") && !strcmp(name,"WinHelpW")))) {
+        *address = app.XpNtImport(dll,name,ordinal);
+        if (*address) return true;
+    }
+    if (XpRuntime::standalone && xp_compatibility && !binding && !app.Arm64Process() &&
+        (Same(importer,"C:\\WINDOWS\\system32\\notepad.exe") || Same(importer,"C:\\WINDOWS\\notepad.exe") ||
+         Same(importer,"C:\\WINDOWS\\system32\\calc.exe"))) {
+        if (const unsigned gate = app.XpCrtImport(dll,name,ordinal)) {
+            *address = gate;
+            return true;
+        }
+        if (Same(dll,"WINSPOOL.DRV") || Same(dll,"COMCTL32.DLL") || Same(dll,"SHELL32.DLL") ||
+            Same(dll,"COMDLG32.DLL")) {
+            if (const unsigned gate = app.XpNtImport(dll,name,ordinal)) {
+                *address = gate;
+                return true;
+            }
+        }
+    }
+    if (xp_compatibility && !binding && !app.Arm64Process() &&
+        Same(importer,"C:\\WINDOWS\\system32\\sc.exe")) {
+        if (Same(dll,"NTDLL.DLL") && name && !strcmp(name,"RtlAdjustPrivilege"))
+            *address = app.XpNtImport(dll,name,ordinal);
+        else *address = app.XpCrtImport(dll,name,ordinal);
+        if (*address) return true;
+    }
+    if (xp_compatibility && !binding && !app.Arm64Process() && XpCompat::SystemLauncher(importer)) {
+        *address = Same(dll,"MSVCRT.DLL") ? app.XpCrtImport(dll,name,ordinal) : app.XpNtImport(dll,name,ordinal);
+        if (*address) return true;
+    }
+    if (xp_compatibility && !app.Arm64Process() && XpCompat::Launcher(app.modules[0].path) &&
+        (Same(importer, "C:\\WINDOWS\\system32\\sysdm.cpl") ||
+         (Same(importer, "C:\\WINDOWS\\system32\\netid.dll") &&
+          app.FindModule("C:\\WINDOWS\\system32\\sysdm.cpl") != Missing)))
+        if (const auto gate = app.XpNtImport(dll, name, ordinal)) {
+            *address = gate;
+            return true;
+        }
+    if (xp_compatibility && !binding && !app.Arm64Process() && Same(importer, "C:\\WINDOWS\\explorer.exe"))
+        if (const auto gate = app.XpExplorerImport(dll, name, ordinal)) {
+            *address = gate;
+            return true;
+        }
     const unsigned module = app.LoadModule(dll, binding);
     if (module == Missing)
     {
@@ -719,7 +789,15 @@ unsigned Application::ModuleProcedure(unsigned index, const char *name, unsigned
     if (index >= ModuleCapacity || !modules[index].kind || modules[index].unloading || recursion >= 16)
         return 0;
     auto &m = modules[index];
-    if (m.kind == 2)
+    // Both imports and GetProcAddress go through the same process-local
+    // manager. The host's 9x export table remains unchanged.
+    if (xp_compatibility && name && !Arm64Process() && Same(Leaf(m.path),"ADVAPI32.DLL"))
+        if (unsigned gate = XpScmImport("ADVAPI32.DLL",name,ordinal)) return gate;
+    // The original Me dialogs set ERROR_CALL_NOT_IMPLEMENTED for the W
+    // exports. Keep the original ANSI dialogs and translate their arguments.
+    const bool xp_dialog = xp_compatibility && XpCompat::DialogArguments(name) &&
+                           Same(Leaf(m.path), "COMDLG32.DLL") && XpCompat::Program(modules[0].path);
+    if (m.kind == 2 || xp_dialog)
     {
         unsigned address = 0;
         return NativeProcedure(Leaf(m.path), name, ordinal, &address, importing) ? address : 0;
@@ -1249,6 +1327,10 @@ unsigned Application::Win16ModuleApi(unsigned ordinal, const unsigned *a)
    if(dot&&!strpbrk(input,"\\:/")&&(Same(dot,".DLL")||Same(dot,".EXE")))*dot=0;
    for(unsigned i=0;i<sizeof system16/sizeof*system16;++i)if(Same(input,system16[i]))return System16Handle+i*8;}
   char name[260];if(!Name(ReadString(a[0]),name))return 2;
+  // Win16 VERSION thunks target the runtime's native VER.DLL catalogue.
+  // The unrelated XP NTVDM helper beside CONTROL has no matching thunks.
+  if(xp_compatibility&&Same(name,"VER.DLL")&&Same(files.current,"C:\\WINDOWS\\system32"))
+      strcpy(name,"C:\\WINDOWS\\SYSTEM\\VER.DLL");
   // A module name of the system, such as "USER", names the loaded module and
   // its file carries.EXE; Name would have added.DLL.
   {const char*input=ReadString(a[0]);if(!strchr(input,'.')&&DllRoutes::Win16System(input)&&strlen(input)<250){strcpy(name,input);strcat(name,".EXE");}}
@@ -1401,3 +1483,8 @@ bool Application::NativeWin16Dispatch(unsigned token,unsigned stack,unsigned ava
  Win16ModuleApi(Win98Win16Module::FreeLibrary16,&handle);return state!=Failed;
 }
 } // namespace X86
+
+#include "x86_xp_explorer.inc"
+#include "x86_xp_nt.inc"
+#include "x86_xp_scm.inc"
+#include "x86_xp_crt.inc"

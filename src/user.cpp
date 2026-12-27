@@ -42,6 +42,7 @@
 #include "win98_hotkey.h"
 #include "win98_wake_mask.h"
 #include "win98_display_modes.h"
+#include "xp_luna_draw.h"
 
 namespace User {
 bool PopupRouteInput(const InputPacket&);void PaintPopupMenus();void ResetPopupMenus();void PopupWindowDestroyed(HWND);
@@ -1217,6 +1218,7 @@ void HitWindowRecord(HWND h, const Window &w, Win98FrameHit::Window &out)
 }
 unsigned NativeSignature(HWND h, const Window &w);
 #include "user_scroll_family_draw.inc"
+#include "user_xp_luna.inc"
 #include "user_caption_draw.inc"
 unsigned ClassBackground(const Window &w)
 {
@@ -1567,7 +1569,11 @@ void PaintControlContent(HWND h, Window &w, Gdi::HDC dc)
         Gdi::SetBkColor(dc,0xc0c0c0);
         const unsigned brush=control_color?control_color(CallbackContext(control_context,color_target),color_target,h,dc,color_message):0;
         if(stale()){Gdi::RestoreDC(dc,-1);return;}
-        if(w.button && kind==11 && owner_draw) {
+        // XP Explorer provides the account label via an SS_OWNERDRAW
+        // static. Send it WM_DRAWITEM with the same DC as a button.
+        const bool account = XpLuna::start_panel && w.label && (w.style&31)==13 &&
+                             Find(w.parent) && Equal(Find(w.parent)->class_name,"Desktop User Pane");
+        if(((w.button && kind==11) || account) && owner_draw) {
             Gdi::RECT bounds={0,0,client.right,client.bottom};
             owner_draw(CallbackContext(control_context,w.parent),w.parent,h,dc,bounds,(w.pressed?1:0)|(!IsEnabled(h)?4:0)|(focus==h?16:0));
             if(stale()){Gdi::RestoreDC(dc,-1);return;}
@@ -1725,7 +1731,11 @@ void PaintControlContent(HWND h, Window &w, Gdi::HDC dc)
                     }
                     const int left=(w.style&0x20)?client.right-cell:0;
                     Gdi::RECT mark={p.x+left,p.y+top,p.x+left+cell,p.y+top+cell};
-                    Win98Frame::DrawFrameControl(dc,&mark,Win98Frame::Button,state);
+                    const bool radio = (state&4) != 0;
+                    const int value = (state&8) ? 8 : (state&0x400) ? 4 : 0;
+                    const int part = (state&0x100) ? 3 : (state&0x200) ? 2 : 0;
+                    if (!LunaPart(dc,radio ? XpLuna::Radio : XpLuna::Check,mark,value+part))
+                        Win98Frame::DrawFrameControl(dc,&mark,Win98Frame::Button,state);
                 } else {
                     // A BS_PUSHLIKE button (the Start button is one) shows its
                     // check state as the pushed-in frame. That holds for a
@@ -1736,7 +1746,10 @@ void PaintControlContent(HWND h, Window &w, Gdi::HDC dc)
                     // BS_DEFPUSHBUTTON: USER frames the button in
                     // COLOR_WINDOWFRAME, one border wide, and draws the push
                     // frame inside it (DM_SETDEFID moves the style).
-                    if(kind==1){
+                    const int state = !IsEnabled(h) ? 3 : pushed ? 2 : kind == 1 ? 4 : 0;
+                    if (XpLuna::enabled && !(w.style&0x8000) && LunaPart(dc,XpLuna::Button,bounds,state)) {
+                        Gdi::SetBkMode(dc,1);
+                    } else if(kind==1){
                         Fill(dc,{bounds.left,bounds.top,bounds.right,bounds.top+1},0);
                         Fill(dc,{bounds.left,bounds.bottom-1,bounds.right,bounds.bottom},0);
                         Fill(dc,{bounds.left,bounds.top,bounds.left+1,bounds.bottom},0);
@@ -2373,6 +2386,7 @@ void PaintWindow(HWND h, Window &w)
     delete visible;
     if (!Find(h)) return;
     PaintSiblings(h);
+    if (XpLuna::enabled && Equal(w.class_name,"Shell_TrayWnd") && Find(h)) LunaTaskbar(h,w);
 }
 unsigned edit_message_depth=0;HWND value_event_window=0;
 void Changed(HWND h, Window &w, bool modified = true)
@@ -2405,6 +2419,14 @@ void Changed(HWND h, Window &w, bool modified = true)
 void SetCaretProvider(void*p,CaretDraw draw,CaretDestroy destroy){caret_context=p;caret_draw=draw;caret_destroy=destroy;}
 void SetCaretBracket(void*p,CaretBracket bracket){caret_bracket_context=p;caret_bracket=bracket;}
 void SetFrameIcon(void*p,FrameIcon draw){frame_icon_context=p;frame_icon=draw;}
+bool DrawTaskIcon(HWND h, Gdi::HDC dc, int x, int y)
+{
+    const Window *w = Find(h);
+    if (!w || !w->shell_announced || !frame_icon) return false;
+    const unsigned icon = SystemMenuIcon(h,*w);
+    void *owner = CallbackContext(frame_icon_context,h);
+    return owner && icon && icon != DefaultApplicationIcon && frame_icon(owner,dc,x,y,icon,16,16);
+}
 void SetDefaultIconQuery(void*p,DefaultIconQuery query){default_icon_context=p;default_icon_query=query;}
 void SetIconSizeQuery(void*p,IconSizeQuery query){icon_size_context=p;icon_size_query=query;}
 void SetDragIconProvider(void*p,DragIcon query){drag_icon_context=p;drag_icon=query;}
@@ -2500,7 +2522,7 @@ Settings &SystemSettings() { return settings; }
 // font of a default item, 200 heavier unless it is bold already.
 namespace {
 MetricFontProvider metric_font_provider = nullptr;
-Gdi::HFONT metric_fonts[4] = {}; // caption, small caption, menu, bold menu
+Gdi::HFONT metric_fonts[5] = {}; // caption, small caption, menu, bold menu, Luna Start
 Settings::FontCell MeasureCell(Gdi::HFONT font)
 {
     Settings::FontCell cell;
@@ -2544,6 +2566,14 @@ void RealizeMetricFonts()
         }
         if (metric_fonts[i])
             *cells[i] = MeasureCell(metric_fonts[i]);
+    }
+    if (XpLuna::enabled) {
+        unsigned char start[50] = {};
+        start[0] = 256-18; start[1] = 255;
+        start[8] = 700 & 255; start[9] = 700 >> 8; start[10] = 1;
+        memcpy(start+18,"Franklin Gothic Medium",23);
+        if (metric_fonts[4]) Gdi::DeleteObject(metric_fonts[4]);
+        metric_fonts[4] = metric_font_provider(start);
     }
     if (metric_fonts[3])
         Gdi::DeleteObject(metric_fonts[3]);
@@ -2602,6 +2632,7 @@ void SetMetricFontProvider(MetricFontProvider provider) { metric_font_provider =
 unsigned MetricFont(unsigned handle)
 {
     const Gdi::HFONT font = handle == 0x502 ? metric_fonts[0] : handle == 0x503 ? metric_fonts[1]
+                          : handle == 0x508 ? metric_fonts[4]
                           : handle == 0x501 ? metric_fonts[2]
                           : handle == 0x507 ? (metric_fonts[3] ? metric_fonts[3] : metric_fonts[2]) : 0;
     return font ? font : system_font;

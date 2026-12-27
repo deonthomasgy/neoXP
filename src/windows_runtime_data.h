@@ -15,7 +15,8 @@ namespace Win98MessageTable
 // The language and the length are those of the installation's table.
 inline unsigned Language = 0;
 inline unsigned Bytes = 0;
-inline unsigned char Data[262144] = {};
+// The English XP SP3 kernel's Unicode message table is about 365 KiB.
+inline unsigned char Data[512 * 1024] = {};
 }
 
 

@@ -3,6 +3,8 @@
 #include "win98_kernel.h"
 #include "win98_local_handles.h"
 #include "x86_app.h"
+#include "xp_nt_version.h"
+#include "xp_runtime.h"
 #include "win16_machine.h"
 #include "win98_system_clock.h"
 #include "host_microseconds.h"
@@ -726,6 +728,15 @@ unsigned Application::ThreadApi(ApiName name, const unsigned *a)
     }
     API(GetVersionExA)
     {
+        if (XpRuntime::standalone) {
+            unsigned data[39] = {};
+            if (!a[0] || !virtual_memory.Access(a[0],4,false) || !Read(a[0],data,4) ||
+                !XpNt::version.Ansi(data)) { last_error = 87; return 0; }
+            if (!virtual_memory.Access(a[0],data[0],true) || !Store(a[0],data,data[0])) {
+                last_error = 998; return 0;
+            }
+            return 1;
+        }
         struct Environment
         {
             Application &app;

@@ -100,6 +100,12 @@ constexpr char NetDriver[] = "Net\\0001";
 // The monitor: the window or panel of the Mac, which shows every mode the
 // display adapter offers (src/win98_display_modes.h).
 constexpr char MonitorName[] = "NEO98 Monitor";
+// Only the descriptions follow the host's name. Existing hardware IDs,
+// driver keys and mode lists must remain valid across an app update.
+constexpr const char *DisplayLabel(bool xp) { return xp ? "neoXP Display Adapter" : DisplayName; }
+constexpr const char *MonitorLabel(bool xp) { return xp ? "neoXP Monitor" : MonitorName; }
+constexpr const char *DisplayProvider(bool xp) { return xp ? "neoXP" : Maker; }
+constexpr const char *DisplayChipLabel(bool xp) { return xp ? "neoXP " NEO98_HARDWARE_GPU : DisplayChip; }
 constexpr char MonitorId[] = "NEO9830";
 constexpr char MonitorNode[] = "Enum\\MONITOR\\NEO9830\\ROOT&*NEO9800&0000";
 constexpr char MonitorDriver[] = "Monitor\\0000";

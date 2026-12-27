@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "x86_app.h"
+#include "x86_xp_compat.h"
 #include "user_settings.h"
 #include "win98_monitors.h"
 #include "neo98_hardware.h"
@@ -49,7 +50,6 @@ unsigned Application::MonitorsApi(ApiName name,const unsigned*a){
  // MapVirtualKeyW. The reported error value is ours, not measured.
  switch (name.id)
  {
- API_CASE("GetMonitorInfoW"){last_error=120;return 0;}
  // The original wrapper zero-extends the 16-bit handle the thunk returns;
  // the opaque native handle stays full width, like the generation HWNDs.
  API_CASE("MonitorFromPoint")return FromPoint(e,short(a[0]),short(a[1]),a[2]&65535);
@@ -94,7 +94,7 @@ unsigned Application::MonitorsApi(ApiName name,const unsigned*a){
    for(U i=0;wanted&&i<=e.Count()&&!known;++i){char name[32];e.Name(i,name);known=!strcasecmp(wanted,name);}
    if(!known||a[1])return 0;
    snprintf((char*)record+NameAt,32,"%s\\Monitor0",wanted);
-   memcpy(record+StringAt,Neo98Hardware::MonitorName,sizeof Neo98Hardware::MonitorName);
+   snprintf((char*)record+StringAt,FlagsAt-StringAt,"%s",Neo98Hardware::MonitorLabel(xp_compatibility));
    snprintf((char*)record+IdAt,128,"%s",Neo98Hardware::MonitorNode+5);
    snprintf((char*)record+KeyAt,128,"%s%s",class_key,Neo98Hardware::MonitorDriver);
    const U flags=1u;
@@ -111,22 +111,26 @@ unsigned Application::MonitorsApi(ApiName name,const unsigned*a){
   // buffer. Its description is the DriverDesc the registry carries for it
   // (src/neo98_hardware.h, src/registry_hives.h), so the display properties
   // and the Device Manager name the same adapter.
-  memcpy(record+StringAt,Neo98Hardware::DisplayName,sizeof Neo98Hardware::DisplayName);
+  snprintf((char*)record+StringAt,FlagsAt-StringAt,"%s",Neo98Hardware::DisplayLabel(xp_compatibility));
   const U flags=1u|(a[1]?0u:4u);    // ATTACHED_TO_DESKTOP, PRIMARY_DEVICE
   memcpy(record+FlagsAt,&flags,4);
   if(!virtual_memory.Access(a[2],size,true)){last_error=87;return 0;}
   // cb itself stays as the caller wrote it, like every original that reads it.
   return Store(a[2]+4,record+4,size-4)?1u:0u;
  }
- API_CASE("GetMonitorInfoA"){
+ API_CASE("GetMonitorInfoW") API_CASE("GetMonitorInfoA"){
+  const bool wide=API_IS(name,"GetMonitorInfoW");
+  if(wide && (!xp_compatibility || !XpCompat::Program(modules[0].path))){last_error=120;return 0;}
   U index;if(!e.Index(a[0],index)||!a[1]){last_error=87;return 0;}
   U size=0;if(!Read(a[1],&size,4)){last_error=87;return 0;}
-  Info info;info.size=size;
+  if(wide && size!=40 && size!=104){last_error=87;return 0;}
+  Info info;info.size=wide && size==104 ? 72 : size;
   if(!Query(e,index,info))return 0;
   if(!virtual_memory.Access(a[1],size,true)){last_error=87;return 0;}
-  unsigned char record[0x48]={};
+  unsigned char record[104]={};
   memcpy(record,&info.size,4);memcpy(record+4,&info.monitor,16);memcpy(record+20,&info.work,16);memcpy(record+36,&info.flags,4);
-  if(size==0x48)memcpy(record+40,info.device,32);
+  if(size==72)memcpy(record+40,info.device,32);
+  if(size==104)for(unsigned i=0;i<32;++i)record[40+2*i]=info.device[i];
   return Store(a[1]+4,record+4,size-4)?1:0;
  }
  default:

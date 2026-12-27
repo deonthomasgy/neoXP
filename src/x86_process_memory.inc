@@ -31,18 +31,48 @@ bool Application::InitializeCpuDescription()
 // value in the store is different, which keeps the journal to one entry.
 void Application::DescribeProcessor(const unsigned *words)
 {
-    char text[12];
-    memcpy(text, words, sizeof text);
+    // XP uses a NUL-terminated REG_SZ. Keep the 9x value at exactly 12 bytes.
+    char text[13] = {};
+    memcpy(text, words, 12);
+    const unsigned size = xp_compatibility ? 13 : 12;
     auto &store = registry.store;
     unsigned key = 0;
     bool created = false;
     if (store.Open(store.roots[2], "Hardware\\Description\\System\\CentralProcessor\\0", true, key, created))
         return;
-    const Registry::Value *value = nullptr;
-    if (!store.Query(key, "VendorIdentifier", value) && value && value->type == 1 && value->size == sizeof text &&
-        !memcmp(value->data, text, sizeof text))
-        return;
-    store.Set(key, "VendorIdentifier", 1, text, sizeof text);
+    const auto describe = [&](const char *name, const char *data, unsigned bytes) {
+        const Registry::Value *value = nullptr;
+        if (!store.Query(key, name, value) && value && value->type == 1 && value->size == bytes &&
+            !memcmp(value->data, data, bytes)) return;
+        store.Set(key, name, 1, data, bytes);
+    };
+    describe("VendorIdentifier", text, size);
+    if (!xp_compatibility) return;
+
+    // XP's System Properties reads the processor brand from this key.
+    // Query the extended CPUID leaves of the same virtual processor, using
+    // the temporary page that InitializeCpuDescription still has mapped.
+    unsigned brand[12] = {};
+    constexpr unsigned leaves[] = {0, 2, 3, 4};
+    for (unsigned leaf : leaves) {
+        const unsigned address = 0x10010 + leaf * 16;
+        const unsigned char query[] = {0xb8, static_cast<unsigned char>(leaf), 0, 0, 0x80, 0x0f, 0xa2};
+        if (!Check(cpu->Write(address, query, sizeof query)) ||
+            !Check(cpu->Run(address, address + sizeof query, 2))) return;
+        if (!leaf) {
+            unsigned maximum = 0;
+            if (!Check(cpu->Get(Reg::Eax, maximum)) || maximum < 0x80000004u) return;
+            continue;
+        }
+        unsigned *part = brand + (leaf - 2) * 4;
+        if (!Check(cpu->Get(Reg::Eax, part[0])) || !Check(cpu->Get(Reg::Ebx, part[1])) ||
+            !Check(cpu->Get(Reg::Ecx, part[2])) || !Check(cpu->Get(Reg::Edx, part[3]))) return;
+    }
+    char name[sizeof brand + 1] = {};
+    memcpy(name, brand, sizeof brand);
+    const char *start = name;
+    while (*start == ' ') ++start;
+    if (*start) describe("ProcessorNameString", start, unsigned(strlen(start)) + 1);
 }
 unsigned Application::ProcessMemoryApi(ApiName name, const unsigned *a)
 {

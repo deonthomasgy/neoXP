@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native Windows ABI adapter. New infrastructure, with native USER behavior.
 #include "x86_app.h"
+#include "x86_xp_compat.h"
+#include "xp_runtime.h"
+#include "xp_nt_version.h"
+#include "xp_luna_shell.h"
 #include "moto_racer_compat.h"
 #include "win98_nonclient.h"
 #include "win16_machine.h"
@@ -3024,6 +3028,9 @@ unsigned Application::FindImport(const char *dll, const char *name)
 bool Application::NativeProcedure(const char *dll, const char *name, unsigned ordinal,
                                   unsigned *address, bool allow_missing)
 {
+    // The XP profile uses one installed UI language and user locale.
+    if (xp_compatibility && name && Equal(dll, "KERNEL32.DLL") && !strcmp(name, "GetUserDefaultUILanguage"))
+        name = "GetUserDefaultLangID";
     if (!name && Equal(dll, "NEO98TOUCH.DLL") && ordinal >= 1 && ordinal <= 4) {
         static const char *const names[] = {"Neo98TouchGetCaps", "Neo98TouchRegister", "Neo98TouchUnregister", "Neo98TouchRead"};
         name = names[ordinal - 1];
@@ -3129,6 +3136,9 @@ bool Application::NativeProcedure(const char *dll, const char *name, unsigned or
             item.argc = spec.argc;
             break;
         }
+    if (xp_compatibility && Equal(dll, "COMDLG32.DLL"))
+        if (const unsigned count = XpCompat::DialogArguments(item.name))
+            item.argc = 0x20000000u | (count << 16) | count;
     if (item.argc == 0xffffffff && Equal(dll, OpenGLIcdModule()))
         item.argc = OpenGLArgumentCount(item.name);
     if (item.argc == 0xffffffff && Equal(dll, GlideModule()))
@@ -3727,6 +3737,8 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
 {
     if (cpu)
         return false;
+    xp_scm = {};
+    xp_task_metrics = {};
     // A 16-bit program is a process of its own loader; PLAN.md step 9 and
     // src/ne_loader.cpp.
     if (Win98Ne::IsImage(exe, length))
@@ -3903,6 +3915,11 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
     else snprintf(executable_path, sizeof executable_path, "C:\\WINDOWS\\%s", program_name);
     Copy(modules[0].path, executable_path, sizeof modules[0].path);
     command = ShellCommandLine(program_name, command);
+    const auto panel = xp_compatibility ? XpCompat::PanelCommand(executable_path,command) : std::string();
+    if (!panel.empty()) {
+        command = panel.c_str();
+        if (log) log("neoXP loading Windows XP System Properties from SYSTEM32\\SYSDM.CPL");
+    }
     moto_racer = MotoRacer::Matches(executable_path, exe, length);
     command_line = moto_racer ? String(MotoRacer::CommandLine(executable_path, command).c_str())
                               : String(command ? command : program_name);
@@ -4273,6 +4290,10 @@ void Application::BindRoute(Import &item)
     else if (Equal(item.dll, OpenGLIcdModule())) Set(RouteOpenGL, OpenGLEntry(item.name));   // src/x86_opengl.cpp
     else if (Equal(item.dll, GlideModule())) Set(RouteGlide, GlideEntry(item.name));   // src/x86_glide.cpp
     else if (Equal(item.dll, GlidePageModule())) Set(RouteGlide, GlidePageEntry(item.name));   // src/x86_glide_page.inc
+    else if (xp_compatibility && Equal(item.dll, "NEOXP.EXPLORER")) Set(RouteXpExplorer);
+    else if (xp_compatibility && Equal(item.dll, "NEOXP.NT")) Set(RouteXpNt);
+    else if (xp_compatibility && Equal(item.dll, "NEOXP.SCM")) Set(RouteXpScm);
+    else if (xp_compatibility && Equal(item.dll, "NEOXP.CRT")) Set(RouteXpCrt);
     else if (Equal(item.dll, DxDriverModule())) Set(RouteDxDriver);   // src/x86_dx_driver.cpp
     else if (Equal(item.dll, "GDI32.DLL")) Set(RouteGdi);
     else Set(Equal(item.dll, "MSVCRT.DLL") ? RouteCrt : RouteApi);
@@ -4442,7 +4463,9 @@ bool Application::Dispatch()
         ServeHostRequests();
     const unsigned left_before = ExceptionState().abandoned_callbacks;
     unsigned value;
-    if (xp_compatibility && ((item.argc & 0x20000000u) || item.id == API_ID("lstrcpynW")) &&
+    // BindRoute below has not filled in item.id on the first call. XP
+    // Calculator needs lstrcpynW on that first call to initialize its display.
+    if (xp_compatibility && ((item.argc & 0x20000000u) || !strcmp(item.name, "lstrcpynW")) &&
         XpUnicodeApi(item.name, args, value))
     {
         // The XP adapter completed this call using the native USER or NLS handlers.
@@ -4509,6 +4532,10 @@ bool Application::Dispatch()
         case RouteDisplayDriver: value = DisplayDriverApi(name, args); break;
         case RouteOpenGL: value = OpenGLApi(item.route_argument, args); break;
         case RouteGlide: value = GlideApi(item.route_argument, args); break;
+        case RouteXpExplorer: value = XpExplorerApi(name, args); break;
+        case RouteXpNt: value = XpNtApi(name, args); break;
+        case RouteXpScm: value = XpScmApi(name, args); break;
+        case RouteXpCrt: value = XpCrtApi(name, args); break;
         case RouteDxDriver: value = DxDriverApi(name, args); break;
         case RouteGdi: value = GdiApi(name, args); break;
         case RouteCrt: value = CrtApi(name, args); break;
@@ -5220,6 +5247,24 @@ unsigned Application::ButtonProcedure(unsigned h, unsigned m, unsigned wp, unsig
     // message, notifies the tray on the push and swallows the release while
     // the Start menu is open. Painting stays with USER's paint pass.
     const int cx = (short)(lp & 0xffff), cy = (short)(lp >> 16);
+    if (m == 0x1601 && xp_compatibility && User::ControlID(h) == 0x130 &&
+        !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe")) {
+        // BCM_GETIDEALSIZE. Explorer lays out the entire tray from the size
+        // of its Start button. Classic mode uses the system caption height,
+        // label, small icon and edges. Luna has its own visual-style strip.
+        Gdi::SIZE ideal = {99, 30};
+        if (!XpLuna::enabled) {
+            char label[128] = {};
+            const unsigned n = User::GetWindowText(h, label, sizeof label);
+            const unsigned dc = User::GetDC(0);
+            Gdi::SIZE text = {};
+            Gdi::GetTextExtentPoint32A(dc, label, n, &text);
+            User::ReleaseDC(0, dc);
+            ideal.cx = text.cx + SystemMetric(49) + 6 * SystemMetric(45);
+            ideal.cy = SystemMetric(4) + 2 * SystemMetric(46);
+        }
+        return Store(lp, &ideal, sizeof ideal);
+    }
     // USER converts BS_USERBUTTON on modern windows at NCCREATE.
     if(m==0x81&&User::ModernWindow(h)&&(User::Style(h)&15)==8)
         User::SetStyle(h,User::Style(h)&~8u);
@@ -5707,6 +5752,9 @@ unsigned Application::CallWindow(unsigned hwnd, unsigned message, unsigned wp, u
 unsigned Application::CallWindowProcedure(unsigned hwnd, unsigned message, unsigned wp, unsigned lp, unsigned tail)
 {
     unsigned procedure = User::Procedure(hwnd), arguments[] = {hwnd, message, wp, lp};
+    if (message == 0x4e && xp_compatibility && XpLuna::enabled &&
+        !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe") &&
+        XpExplorerApi("XPStartNotify", arguments)) return 0;
     if((procedure>=0x71000001&&procedure<=0x71000004)||procedure==0x71000006||procedure==0x7100000a)return CommonMessage(hwnd,message,wp,lp,procedure);
     auto *dialog = FindDialog(hwnd);
     // The current window procedure owns dispatch, including an installed guest
@@ -8109,6 +8157,10 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     API(IsWindowEnabled)return User::IsEnabled(a[0]);
     API(GetSysColor)
     {
+        // Windows XP added COLOR_MENUHILIGHT and COLOR_MENUBAR. The Start
+        // panel uses the former for list selections and All Programs.
+        if (XpLuna::enabled && a[0] == 29) return Gdi::RGB(49,106,197);
+        if (XpLuna::enabled && a[0] == 30) return Gdi::RGB(236,233,216);
         // The classic table the implemented frame-control body reads, or
         // the caller's colours of SetSysColorsTemp.
         const unsigned *colors = Win98Frame::SystemColorAnswers();
@@ -8121,7 +8173,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     }
     API(GetSysColorBrush)
     {
-        if (a[0] >= Win98Frame::ColorCount)
+        if (a[0] >= Win98Frame::ColorCount && !(XpLuna::enabled && a[0] <= 30))
             return 0;
         if (!system_brushes[a[0]])
         {
@@ -8148,7 +8200,14 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     {
         Gdi::RECT r = {};
         Read(a[1], &r, sizeof r);
-        bool result = Win98Draw::DrawEdge(a[0], &r, a[2], a[3]);
+        const bool pressed = a[2] == 10;
+        const bool themed = (a[2] == 5 || pressed) && a[3] == 0x100f && XpLuna::TaskEdge(a[0],r,pressed);
+        if (themed) {
+            const unsigned target = XpLuna::tasks.Edge(User::WindowFromDC(a[0]),a[0],r.left,r.top,r.right,r.bottom,pressed);
+            if (target && r.right-r.left >= 24 && r.bottom-r.top >= 18)
+                User::DrawTaskIcon(target,a[0],r.left+5+pressed,(r.top+r.bottom-16)/2+pressed);
+        }
+        const bool result = themed || Win98Draw::DrawEdge(a[0], &r, a[2], a[3]);
         Store(a[1], &r, sizeof r);
         User::DrawingChanged(a[0]);
         return result;
@@ -8426,7 +8485,7 @@ unsigned Application::Api(ApiName name, const unsigned *a)
     }
     API(GetStdHandle) return ConsoleApi(name,a);
     API(SetHandleCount) return Win98::HandleCount(a[0]);
-    API(GetVersion) return Win98::Version(0);
+    API(GetVersion) return XpRuntime::standalone ? XpNt::version.Packed() : Win98::Version(0);
     API(HeapCreate) return HeapApi(name, a);
     API(HeapDestroy) return HeapApi(name, a);
     API(GetProcessHeap) return HeapApi(name, a);

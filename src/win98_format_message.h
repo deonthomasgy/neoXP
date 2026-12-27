@@ -141,10 +141,10 @@ inline bool Lookup(const unsigned char *table, unsigned size, unsigned identifie
             continue;
         for (unsigned current = low; current <= high; ++current)
         {
-            if (offset + 4 > size)
+            if (offset > size || size - offset < 4)
                 return false;
             const unsigned length = Read16(table, offset), flags = Read16(table, offset + 2);
-            if (length < 4 || offset + length > size)
+            if (length < 4 || length > size - offset)
                 return false;
             if (current == identifier)
             {

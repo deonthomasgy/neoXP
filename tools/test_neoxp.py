@@ -5,10 +5,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 import mac_app
+import xp_shortcuts
 
 
 class XPTests(unittest.TestCase):
@@ -23,6 +25,16 @@ class XPTests(unittest.TestCase):
 #include "host_xp.h"
 #include <iostream>
 int main(int argc, char **argv) {
+    if (argc == 3 && std::string(argv[1]) == "--ready") {
+        std::cout << HostXP::Ready(argv[2]);
+        return 0;
+    }
+    if (argc == 3 && std::string(argv[1]) == "--profile") {
+        const auto root = HostXP::ProfileRoot(argv[2]);
+        std::cout << HostXP::NativeHost() << " " << (!root.empty() && HostXP::HasControlPanels(root))
+                  << " " << root;
+        return 0;
+    }
     std::cerr << HostXP::Start(argv[1], argv[2], argc == 4);
     return 1; // successful exec never returns
 }
@@ -57,10 +69,124 @@ int main(int argc, char **argv) {
         self.assertNotIn('CFBundleDocumentTypes', info)
         self.assertNotEqual(info['CFBundleIdentifier'], mac_app.IDENTIFIER)
 
+    def test_native_profile_and_legacy_repair(self):
+        binaries = self.home / 'bin'
+        binaries.mkdir()
+
+        def profile(name, folder):
+            exe = binaries / name
+            if not exe.exists():
+                exe.hardlink_to(self.launcher)
+            return subprocess.check_output([exe, '--profile', folder], text=True)
+
+        drive = self.root / 'C'
+        drive.mkdir()
+        (drive / '.neo98-setup.json').touch()
+        (self.root / 'C.registry').touch()
+        self.assertEqual(profile('neoXP', self.root), '1 0 ')  # plain 9x folder
+        windows = self.root / 'Runtime/WINDOWS'
+        windows.mkdir(parents=True)
+        (windows / 'SYSTEM.DAT').touch()
+        self.assertEqual(profile('neoXP', self.root), '1 0 ')  # missing XP tree
+        (drive / 'WINDOWS/system32').mkdir(parents=True)
+        (drive / 'WINDOWS/system32/ntdll.dll').touch()
+        (drive / 'WINDOWS/explorer.exe').touch()
+        self.assertEqual(profile('neoXP', drive), f'1 0 {self.root}')
+        (windows / 'RUNDLL32.EXE').touch()
+        (windows / 'CONTROL.EXE').touch()
+        self.assertEqual(profile('neoXP', self.root), f'1 0 {self.root}')
+        (drive / 'WINDOWS/system32/rundll32.exe').touch()
+        self.assertEqual(profile('neoXP', self.root), f'1 0 {self.root}')
+        (drive / 'WINDOWS/system32/control.exe').touch()
+        self.assertEqual(profile('neoXP', self.root), f'1 1 {self.root}')
+        self.assertEqual(profile('NeoMe', drive), f'0 1 {self.root}')
+        self.assertEqual(profile('neo98-host', drive), f'0 1 {self.root}')
+
+    def test_explicit_standalone_profile(self):
+        def ready():
+            return subprocess.check_output([self.launcher, '--ready', self.root], text=True) == '1'
+
+        drive = self.root / 'C'
+        for path in ('.neo98-setup.json', 'WINDOWS/explorer.exe', 'WINDOWS/system32/ntdll.dll',
+                     'WINDOWS/system32/config/software'):
+            item = drive / path
+            item.parent.mkdir(parents=True, exist_ok=True)
+            item.touch()
+        (drive / '.neoxp-standalone').write_text('1\n')
+        self.assertFalse(ready())
+        (drive / 'WINDOWS/system32/config/system').touch()
+        self.assertTrue(ready())
+        # Settings must not turn an explicit standalone launch into the default desktop.
+        for item in (self.root, drive):
+            self.assertEqual(subprocess.check_output([self.launcher, '--profile', item], text=True), '0 0 ')
+        (self.root / 'C.registry').touch()
+        self.assertTrue(ready())
+        (self.root / 'Runtime').mkdir()
+        self.assertFalse(ready())
+
+    def test_start_places(self):
+        test = self.work / 'test_xp_start'
+        subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        '-I', str(TOOLS.parent / 'src'), str(TOOLS / 'test_xp_start.cpp'),
+                        '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
+    def test_standalone_launcher_selection(self):
+        app = self.home / 'Applications/neoXP.app'
+        binary = app / 'Contents/MacOS/neoXP'
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        output = self.home / 'Applications'
+        with self.assertRaisesRegex(ValueError, 'standalone'):
+            xp_shortcuts.install(app, self.root, output)
+        drive = self.root / 'C'
+        (drive / 'WINDOWS/system32').mkdir(parents=True)
+        (drive / '.neoxp-standalone').touch()
+        (drive / 'WINDOWS/system32/calc.exe').touch()
+        with patch.object(xp_shortcuts, 'launcher') as create:
+            xp_shortcuts.install(app, self.root, output)
+            create.assert_called_once_with(app, self.root, output, 'Calculator', 'calc.exe')
+        existing = output / 'neoXP Calculator.app'
+        existing.write_text('personal file')
+        with self.assertRaises(FileExistsError):
+            xp_shortcuts.install(app, self.root, output)
+        self.assertEqual(existing.read_text(), 'personal file')
+        (binary.parent / 'qemu-system-i386').touch()
+        with self.assertRaisesRegex(ValueError, 'native'):
+            xp_shortcuts.install(app, self.root, output)
+
+    def test_about_dialog(self):
+        test = self.work / 'test_xp_about'
+        subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        '-I', str(TOOLS.parent / 'src'), str(TOOLS / 'test_xp_about.cpp'),
+                        '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
     def test_native_unicode(self):
         test = self.work / 'test_xp_unicode'
         subprocess.run(['c++', '-std=c++17', '-I', str(TOOLS.parent / 'src'),
                         str(TOOLS / 'test_xp_unicode.cpp'), '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
+    def test_standalone_inputs(self):
+        test = self.work / 'test_xp_standalone'
+        src = TOOLS.parent / 'src'
+        subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        '-DNEO98_RUNTIME_CONTENT', '-I', src, TOOLS / 'test_xp_standalone.cpp',
+                        src / 'pe32.cpp', src / 'win98_exports.cpp', '-o', test], check=True)
+        subprocess.run([test], check=True)
+
+    def test_nt_registry(self):
+        test = self.work / 'test_xp_registry'
+        subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        str(TOOLS / 'test_xp_registry.cpp'), '-o', str(test)], check=True)
+        subprocess.run([test], check=True)
+
+    def test_luna_and_applet_routing(self):
+        test = self.work / 'test_xp_luna'
+        subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        '-I', str(TOOLS.parent / 'src'), str(TOOLS / 'test_xp_luna.cpp'),
+                        '-o', str(test)], check=True)
         subprocess.run([test], check=True)
 
     def test_first_launch_and_restart(self):

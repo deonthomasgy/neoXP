@@ -13,6 +13,34 @@ struct Application::SendState {
  // copy: the block in the receiver's memory that holds the copied lParam data
  // of this send (WM_COPYDATA, the strings), once the sender has gone on
  // while the window procedure still runs; the delivery frees it at its end.
+ // SendNotifyMessage returns before delivery, so its record owns the copy
+ // from the moment it is queued, including when the receiving thread exits.
+ static void Discard(Application&owner,Record&r){
+  if(r.copy)owner.Free(r.copy);
+  r=Record{};
+ }
+ // WM_SETTEXT, WM_WININICHANGE and WM_DEVMODECHANGE carry an ANSI string.
+ // USER makes it readable in the receiving process for the duration of the
+ // call. In particular, Me's DESK.CPL notifies Explorer with a pointer into
+ // the control panel DLL, which is not mapped into Explorer's address space.
+ static bool CopyString(Application&from,Application&to,unsigned message,unsigned lp,unsigned&block){
+  block=0;
+  if(!lp||(message!=0x0c&&message!=0x1a&&message!=0x1b))return true;
+  // Non-string values pass through as before. Probe before reading them.
+  const unsigned probe[2]={lp,1u<<20};
+  if(from.Api("IsBadStringPtrA",probe))return true;
+  unsigned n=0;
+  for(char c=1;c&&n<probe[1];++n)if(!from.Read(lp+n,&c,1))return false;
+  auto*text=static_cast<char*>(malloc(n));
+  if(!text)return false;
+  if(from.Read(lp,text,n)){
+   text[n-1]=0;
+   block=to.Allocate(n);
+   if(block&&!to.Store(block,text,n)){to.Free(block);block=0;}
+  }
+  free(text);
+  return block!=0;
+ }
  // Cross-process send records live in the receiver's block. Before that block
  // disappears, transfer an already computed reply to a per-thread slot in the
  // sender's block.
@@ -303,8 +331,11 @@ unsigned Application::SendNotify(unsigned hwnd,unsigned message,unsigned wp,unsi
  if(target==ThreadCapacity){last_error=1400;return 0;}
  auto*s=SendState::Find(*other,true);if(!s){last_error=8;return 0;}
  SendState::Record*r=nullptr;for(auto&v:s->records)if(!v.phase){r=&v;break;}if(!r){last_error=8;return 0;}
+ unsigned copy=0;
+ if(other!=this&&!SendState::CopyString(*this,*other,message,lp,copy)){last_error=8;return 0;}
  *r=SendState::Record{};
- r->phase=1;r->sender=0;r->flags=4;r->receiver_index=target;r->receiver_id=id;r->hwnd=hwnd;r->message=message;r->wp=wp;r->lp=lp;
+ r->phase=1;r->sender=0;r->flags=4;r->receiver_index=target;r->receiver_id=id;r->hwnd=hwnd;r->message=message;r->wp=wp;
+ r->copy=copy;r->lp=copy?copy:lp;
  r->order=++s->order;r->ticket=++SendState::tickets;r->receiver_app=other==this?nullptr:other;
  r->sender_alive=false;r->sender_done=true;
  return 1;
@@ -350,27 +381,9 @@ unsigned Application::SendCrossProcess(unsigned hwnd,unsigned message,unsigned w
   {unsigned char zero[256]={};for(unsigned at=0;at<wp;at+=sizeof zero)other->Store(block+at,zero,wp-at<sizeof zero?wp-at:unsigned(sizeof zero));}
   return copied(block,lp,wp|0x80000000u);
  }
- // WM_SETTEXT, WM_WININICHANGE and WM_DEVMODECHANGE carry a string. Under
- // Win98 the message goes through USER.EXE, where the string is valid for
- // the receiver; here it is copied into the receiver's memory for the
- // duration of the send, like the block of WM_COPYDATA below (the
- // section name of SystemParametersInfo's broadcast reached CALC as a pointer
- // into Explorer's heap).
- if((message==0x0c||message==0x1a||message==0x1b)&&lp){
-  // A value that is no string of the sender goes as it is (Read would end
-  // the sender); the probe is the one of IsBadStringPtr.
-  const unsigned probe[2]={lp,1u<<20};
-  unsigned n=0;bool readable=!Api("IsBadStringPtrA",probe);
-  if(readable)for(char c=1;c&&n<(1u<<20);++n)if(!Read(lp+n,&c,1)){readable=false;break;}
-  if(readable){
-   auto*text=static_cast<char*>(malloc(n));
-   const unsigned block=text&&Read(lp,text,n)?other->Allocate(n):0;
-   if(!block){free(text);last_error=8;return 0;}
-   text[n-1]=0;other->Store(block,text,n);
-   free(text);
-   return copied(block);
-  }
- }
+ unsigned string_copy=0;
+ if(!SendState::CopyString(*this,*other,message,lp,string_copy)){last_error=8;return 0;}
+ if(string_copy)return copied(string_copy);
  // The pointers of the list box, combo box and edit messages, and of
  // WM_GETMINMAXINFO. USER of Windows 95 and 98 carries them to a control of
  // another process: USER32 hands the message to the 16-bit USER, whose thunk
@@ -552,7 +565,7 @@ void Application::CancelSendLifetimes(){
   if(SendState::SenderOf(owner,r)!=this)return;
   const auto action=Win98SendCancel::SenderGone(r.flags);
   SendState::DropSender(r);
-  if(action==Win98SendCancel::Free)r=SendState::Record{};
+  if(action==Win98SendCancel::Free)SendState::Discard(owner,r);
  });
  auto*s=SendState::Find(*this,false);if(!s)return;
  for(auto&r:s->records){
@@ -560,7 +573,7 @@ void Application::CancelSendLifetimes(){
   const auto decision=Win98SendCancel::ReceiverGone(r.flags,r.message,!r.sender_done);
   if(decision.store)r.result=decision.result;
   if(decision.wake){if(r.phase==1)r.phase=3;continue;}
-  if(decision.free_record)r=SendState::Record{};
+  if(decision.free_record)SendState::Discard(*this,r);
  }
 }
 // Cancel only sends to or from the ending thread. Other threads' records
@@ -572,7 +585,7 @@ void Application::CancelSendsOfThread(unsigned index){
   if(SendState::SenderOf(owner,r)!=this||r.sender_index!=index)return;
   const auto action=Win98SendCancel::SenderGone(r.flags);
   SendState::DropSender(r);
-  if(action==Win98SendCancel::Free)r=SendState::Record{};
+  if(action==Win98SendCancel::Free)SendState::Discard(owner,r);
  });
  auto*s=SendState::Find(*this,false);if(!s)return;
  for(auto&r:s->records){
@@ -580,7 +593,7 @@ void Application::CancelSendsOfThread(unsigned index){
   const auto decision=Win98SendCancel::ReceiverGone(r.flags,r.message,!r.sender_done);
   if(decision.store)r.result=decision.result;
   if(decision.wake){if(r.phase==1)r.phase=3;continue;}
-  if(decision.free_record)r=SendState::Record{};
+  if(decision.free_record)SendState::Discard(*this,r);
  }
 }
 unsigned Application::SentMessageApi(ApiName name,const unsigned*a){auto*s=SendState::Find(*this,false);auto*r=s?s->active[current_thread]:nullptr;

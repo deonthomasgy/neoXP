@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "x86_app.h"
+#include "xp_runtime.h"
 #include "win98_shell_icons.h"
 #include <stdlib.h>
 #include <string.h>
@@ -144,8 +145,8 @@ unsigned Application::ShellIconApi(ApiName name,const unsigned *a) {
 namespace X86 {
 unsigned Application::ShellBuiltinIcon(unsigned resource,unsigned width,unsigned height,unsigned flags){
  // Reuse the original mapped PE/NE extraction core for the supplied DLL resource.
- const char *path="C:\\WINDOWS\\SYSTEM\\SHELL32.DLL";unsigned node=0;
- if(files.store.Lookup(path,node)){Fail("Shell icon initialization needs C:\\WINDOWS\\SYSTEM\\SHELL32.DLL resources");return 0;}
+ const char *path=XpRuntime::ShellResource();unsigned node=0;
+ if(files.store.Lookup(path,node)){Fail("Shell icon initialization needs SHELL32.DLL resources");return 0;}
  unsigned status=0,file=0;if(files.Open(path,1,1,3,0,file,status)){last_error=2;return 0;}
  ShellIconEnvironment e(*this);unsigned icon=0;e.output=&icon;
  Win98ShellIcons::MappedExtract(e,file,0u-resource,width,height,1,flags);files.Close(file);return icon;

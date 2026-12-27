@@ -38,6 +38,16 @@ inline double Root(double v)
     return x;
 }
 
+// All host profiles use the same 24-bit bottom-up bitmap format for SYSDM.
+inline void WriteHeader(unsigned char *out)
+{
+    for (unsigned i = 0; i < Header; ++i) out[i] = 0;
+    auto put = [&](unsigned at, unsigned value, unsigned size) { for (unsigned i = 0; i < size; ++i) out[at + i] = (value >> (8 * i)) & 255; };
+    out[0] = 'B', out[1] = 'M';
+    put(2, Bytes, 4), put(10, Header, 4), put(14, 40, 4), put(18, Width, 4), put(22, Height, 4);
+    put(26, 1, 2), put(28, 24, 2), put(34, RowBytes * Height, 4), put(38, 2835, 4), put(42, 2835, 4);
+}
+
 // Fills `out` (Bytes long) with a 24-bit bottom-up BMP file.
 inline void Draw(unsigned char *out)
 {
@@ -96,11 +106,7 @@ inline void Draw(unsigned char *out)
                     c.Rect(gx, gy, gx + cell + 1, gy + cell + 1, 0, 0, 128);
                 }
     // BITMAPFILEHEADER and BITMAPINFOHEADER, then the rows bottom up in BGR.
-    for (unsigned i = 0; i < Header; ++i) out[i] = 0;
-    auto put = [&](unsigned at, unsigned value, unsigned size) { for (unsigned i = 0; i < size; ++i) out[at + i] = (value >> (8 * i)) & 255; };
-    out[0] = 'B', out[1] = 'M';
-    put(2, Bytes, 4), put(10, Header, 4), put(14, 40, 4), put(18, Width, 4), put(22, Height, 4);
-    put(26, 1, 2), put(28, 24, 2), put(34, RowBytes * Height, 4), put(38, 2835, 4), put(42, 2835, 4);
+    WriteHeader(out);
     for (unsigned y = 0; y < Height; ++y)
         for (unsigned x = 0; x < Width; ++x)
             for (unsigned k = 0; k < 3; ++k)

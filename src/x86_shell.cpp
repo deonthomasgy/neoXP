@@ -3,6 +3,7 @@
 #include "x86_app.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 namespace X86
 {
 unsigned Application::ShellWindow()
@@ -329,6 +330,13 @@ void Application::ShellEvent(unsigned code, unsigned hwnd, unsigned parameter)
         return;
     ShellEnvironment e(*this);
     Win98Shell::Hook(shell_state, e, code, hwnd, parameter);
+    // The 9x task manager calls Shell32 ordinal 181 with flag 5 to
+    // acknowledge each queued notification. XP's task band never issues
+    // that acknowledgment. Release its pending slot after posting, or
+    // the 9x hook stops delivering events after fifty changes.
+    if (xp_compatibility && shell_state.taskman && shell_state.pending &&
+        !strcasecmp(modules[0].path, "C:\\WINDOWS\\explorer.exe"))
+        Win98Shell::Register(shell_state, e, shell_state.taskman, 5);
 }
 // HSHELL_GETMINRECT, which USER's DefWindowProc asks for 0313h with lParam
 // -1 (and nothing else here). SHELL's hook does what it does for every
